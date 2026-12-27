@@ -1,0 +1,32 @@
+name: ultrahuman
+services:
+  app:
+    image: ultrahuman:latest
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    volumes: [data:/data]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 512m
+    logging: { driver: json-file, options: { max-size: 10m, max-file: '3' } }
+  # Shares the app's network namespace: the server stays on loopback and no host port is published.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    network_mode: service:app
+    # Owner of ./cloudflared on the host, so credentials.json can stay mode 0400.
+    user: '1000:1000'
+    depends_on: [app]
+    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    volumes: ['./cloudflared:/etc/cloudflared:ro']
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 96m
+    logging: { driver: json-file, options: { max-size: 5m, max-file: '2' } }
+volumes:
+  data:
