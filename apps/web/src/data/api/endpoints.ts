@@ -4,6 +4,8 @@ const account = (id: string) => '/api/' + e(id)
 export const endpoints = {
   health: '/api/health',
   oauthStart: '/api/accounts/google/start',
+  microsoftStart: '/api/accounts/microsoft/start',
+  migadu: '/api/accounts/migadu',
   oauthCallback: '/oauth2/callback',
   accounts: '/api/accounts',
   events: '/events',
@@ -21,6 +23,8 @@ export const endpoints = {
   accountOrder: '/api/accounts/order',
   account: (a: string) => '/api/accounts/' + e(a),
   authAttempt: (id: string) => '/api/accounts/google/attempts/' + e(id),
+  microsoftAttempt: (id: string) =>
+    '/api/accounts/microsoft/attempts/' + e(id),
   gcal: (a: string, segments: string[], query?: URLSearchParams) =>
     account(a) +
     '/gcal/' +

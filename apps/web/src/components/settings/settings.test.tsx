@@ -244,10 +244,50 @@ describe('account connection', () => {
     expect(screen.getByText('Inbox content')).toBeTruthy()
     act(() => rt.accounts.setState({ items: [] }))
     expect(screen.getByText('Sign in with Google')).toBeTruthy()
-    expect(
-      (screen.getByText('Sign in with Microsoft') as HTMLButtonElement)
-        .disabled,
-    ).toBe(true)
+  })
+  it('starts Microsoft sign-in through its own endpoint', async () => {
+    const openExternal = vi.fn().mockResolvedValue(undefined),
+      pending = vi.fn().mockResolvedValue(undefined)
+    window.NativeApi = {
+      getServerBaseUrl: () => '',
+      ...{ openExternal, setPendingAuthProvider: pending },
+    }
+    const url = 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'
+    const rt = runtime((p, m) => {
+      expect([m, p]).toEqual(['POST', '/api/accounts/microsoft/start'])
+      return { url }
+    })
+    provider(rt, <AuthButtons onConnected={vi.fn()} />)
+    fireEvent.click(screen.getByText('Sign in with Microsoft'))
+    await waitFor(() => expect(openExternal).toHaveBeenCalledWith(url))
+    expect(pending).toHaveBeenCalledWith('microsoft')
+  })
+  it('connects Migadu with a password and keeps the form after a rejection', async () => {
+    const added = { ...account, id: 'm', email: 'me@migadu.example', provider: 'imap' as const },
+      done = vi.fn(),
+      bodies: unknown[] = []
+    let accept = false
+    const rt = runtime((p, m, body) => {
+      if (p === '/api/accounts') return accept ? [account, added] : [account]
+      expect([m, p]).toEqual(['POST', '/api/accounts/migadu'])
+      bodies.push(body)
+      return accept
+        ? added
+        : Response.json({ error: 'Migadu did not accept this address and password' }, { status: 401 })
+    })
+    provider(rt, <AuthButtons onConnected={done} />)
+    fireEvent.click(screen.getByText('Sign in with Migadu'))
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: added.email } })
+    fireEvent.change(screen.getByLabelText('Mailbox password'), { target: { value: 'secret' } })
+    fireEvent.click(screen.getByText('Connect'))
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Migadu did not accept this address and password',
+    )
+    expect((screen.getByLabelText('Mailbox password') as HTMLInputElement).value).toBe('secret')
+    accept = true
+    fireEvent.click(screen.getByText('Connect'))
+    await waitFor(() => expect(done).toHaveBeenCalledWith(added))
+    expect(bodies).toEqual(Array(2).fill({ email: added.email, password: 'secret' }))
   })
 })
 it('ignores an OAuth start response after cancellation', async () => {

@@ -13,7 +13,8 @@ export function messageId(key: string) {
     '<' + createHash('sha256').update(key).digest('hex') + '@ultrahuman.local>'
   );
 }
-export async function mime(d: Draft, ctx: ReplayContext) {
+/** Gmail strips Bcc on delivery. Anything handed to SMTP must be built without it. */
+export async function mime(d: Draft, ctx: ReplayContext, keepBcc = true) {
   const parent = ctx.parent,
     reply = parent?.rfc822MessageId;
   const attachments = await Promise.all(
@@ -38,7 +39,7 @@ export async function mime(d: Draft, ctx: ReplayContext) {
     attachments,
     disableUrlAccess: true,
   }).compile();
-  mail.keepBcc = true;
+  mail.keepBcc = keepBcc;
   return (await mail.build()).toString('base64url');
 }
 export interface Part {

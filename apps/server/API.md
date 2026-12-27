@@ -7,7 +7,9 @@ The HTTP base is `http://127.0.0.1:7777`. All account path parameters are local 
 | GET | `/api/health` | — | `{ok:true}` |
 | GET | `/api/accounts` | — | `Account[]` |
 | POST | `/api/accounts/google/start` | Empty body | `{url:string,attemptId:string}`. Open in the system browser. State expires after ten minutes. |
-| GET | `/oauth2/callback` | Query `code`, `state` from Google | Plain-text confirmation |
+| POST | `/api/accounts/microsoft/start` | Empty body | Same as Google. 503 without `MICROSOFT_CLIENT_ID` |
+| POST | `/api/accounts/migadu` | `{email,password,name?}` | The connected `Account`, after IMAP and SMTP both accept the sign-in |
+| GET | `/oauth2/callback` | Query `code`, `state` from Google or Microsoft | Plain-text confirmation |
 | GET | `/api/:account/lists/:listId` | Optional `limit` (1–200, default 50) and `cursor` | `ListPage & {unreadCount:number}` |
 | GET | `/api/:account/threads/:id` | Thread ID | `Thread` including ordered `messages`. An offline open can return cached metadata when bodies have never been downloaded. |
 | GET | `/api/:account/settings` | — | `{revision,settings:AccountPreferences}` |
@@ -45,6 +47,8 @@ The HTTP base is `http://127.0.0.1:7777`. All account path parameters are local 
 | PATCH | `/api/:account/settings` | `{expectedRevision,changes:Partial<AccountPreferences>}` | `{revision,settings}`. Stale revisions return 409 with the current revision |
 | GET | `/api/accounts/google/attempts/:id` | Opaque ID returned by start | `{status,accountId?,code?,message?}`. Status is waiting, connected, expired or error |
 | DELETE | `/api/accounts/google/attempts/:id` | Attempt ID | 204, expires a waiting attempt |
+| GET | `/api/accounts/microsoft/attempts/:id` | Opaque ID returned by start | Same as the Google route |
+| DELETE | `/api/accounts/microsoft/attempts/:id` | Attempt ID | 204, expires a waiting attempt |
 | PATCH | `/api/accounts/:account` | Optional `color`, `displayName` | Updated account |
 | PUT | `/api/accounts/order` | `{accountIds:string[]}` | Ordered accounts. Must include each current ID once |
 | DELETE | `/api/accounts/:account` | Optional `force=1` | 204 after sync stops and credentials are removed. Pending scheduled sends or queue work return 409 with counts |
@@ -99,7 +103,7 @@ List pages expose unread thread count, count completeness/estimate flags for the
 
 ## Calendar and authorization
 
-The loopback service forwards GET, HEAD, POST, PUT, PATCH and DELETE under the gcal prefix to the fixed Calendar v3 HTTPS origin. Each resource ID occupies one encoded segment. Query parameters such as pageToken, iCalUID, originalStart, sendUpdates and conferenceDataVersion pass through. The account token is refreshed once on a 401. Conditional requests pass If-Match and If-None-Match. Successful writes emit calendar.changed for the local account. A freeBusy query reads availability.
+Calendar routes serve Google accounts only and return 404 for others. The loopback service forwards GET, HEAD, POST, PUT, PATCH and DELETE under the gcal prefix to the fixed Calendar v3 HTTPS origin. Each resource ID occupies one encoded segment. Query parameters such as pageToken, iCalUID, originalStart, sendUpdates and conferenceDataVersion pass through. The account token is refreshed once on a 401. Conditional requests pass If-Match and If-None-Match. Successful writes emit calendar.changed for the local account. A freeBusy query reads availability.
 
 Enable Gmail, People and Google Calendar in the OAuth project. Existing accounts must reconnect with Google consent to grant the calendar and Gmail settings scopes. Calendar permission is `https://www.googleapis.com/auth/calendar`. The mock serves calendarList, ranged and UID event reads, event insertion, editing, deletion and freeBusy at the same provider paths. [Google Calendar API reference](https://developers.google.com/workspace/calendar/api/v3/reference)
 

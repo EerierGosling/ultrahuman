@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { ServerEvent } from '@ultrahuman/core';
+import type { Account, ServerEvent } from '@ultrahuman/core';
 import type { Store } from './store.js';
 import type { Auth } from './auth.js';
 import { Fault } from './types.js';
@@ -27,6 +27,9 @@ export function registerCalendar(
     body?: unknown,
     conditional?: Record<string, string>,
   ) => {
+    // Never offer another provider's token to Google.
+    if (store.get<Account>('accounts', '', a)?.provider !== 'gmail')
+      throw new Fault(404, 'Calendar is only available for Google accounts');
     const base = googleEndpoints().calendar;
     const target = new URL(base + '/' + suffix);
     if (

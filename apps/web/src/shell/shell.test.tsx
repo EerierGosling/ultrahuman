@@ -22,7 +22,7 @@ import { preferences } from '../data/preferences'
 import { initialAccount, applyPlatform } from './platform'
 import { listActions, readerActions, editorActions } from './adapters/commands'
 import type { NativeApi } from '../../../desktop/src/native-api'
-import type { Thread } from '@ultrahuman/core'
+import type { Account, Thread } from '@ultrahuman/core'
 import invitation from '../components/calendar/tests/fixtures/google.ics?raw'
 import indexHtml from '../../index.html?raw'
 
@@ -357,6 +357,18 @@ it('keeps the list mounted under settings and returns to login on confirmed loca
   expect(location.pathname).toBe('/')
 })
 
+it('returns to mail when a calendar link names an account without a calendar', async () => {
+  history.replaceState({}, '', '/0/calendar')
+  const base = (await fakeServer().api.get<Account[]>('/api/accounts'))[0]!
+  render(
+    <App runtime={fakeServer({ ...base, provider: 'imap' })} live={false} />,
+  )
+  expect(
+    await screen.findByText('Calendar is only available for Google accounts'),
+  ).toBeTruthy()
+  expect(location.pathname).toBe('/0/inbox')
+  expect(document.querySelector('.ThreadList')).toBeTruthy()
+})
 it('routes calendar commands through one controller, including the time picker and instant creation', () => {
   const controller = new CalendarController(
     'UTC',

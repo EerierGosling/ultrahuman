@@ -299,7 +299,12 @@ export function useCommandMailbox(
             },
           })
         }
-        if (arg.create) void modifiers.createLabelAndApply(accountId, value, apply)
+        if (arg.create) void modifiers.createLabelAndApply(
+          accountId,
+          value,
+          apply,
+          outlook && command === 'MOVE' ? 'folder' : undefined,
+        )
         else apply(value)
         break
       }

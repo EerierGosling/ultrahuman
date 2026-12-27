@@ -16,6 +16,8 @@ import { registerCalendar } from './calendar.js';
 import { registerSettings } from './settings.js';
 import { Auth } from './auth.js';
 import { cachePath, Gmail } from './gmail.js';
+import { Outlook } from './outlook.js';
+import { Imap } from './imap.js';
 import {
   Fault,
   type ListId,
@@ -81,7 +83,19 @@ export function service(
   };
   const engine = new Engine(
     store,
-    factory ?? ((a) => new Gmail(a, (force) => auth.token(a.id, force), cache)),
+    factory ??
+      ((a) => {
+        const token = (force?: boolean) => auth.token(a.id, force);
+        if (a.provider === 'outlook')
+          return new Outlook(
+            a,
+            token,
+            (id) => store.message(a.id, id)?.threadId,
+          );
+        if (a.provider === 'imap')
+          return new Imap(a, () => auth.password(a.id), store.db);
+        return new Gmail(a, token, cache);
+      }),
     emit,
     cache,
     poll,
@@ -171,7 +185,25 @@ export function service(
       .all<Account>('accounts', '')
       .sort((l, r) => l.position - r.position || l.createdAt - r.createdAt),
   );
-  app.post('/api/accounts/google/start', async () => auth.start());
+  app.post('/api/accounts/google/start', async () => auth.start('google'));
+  app.post('/api/accounts/microsoft/start', async () =>
+    auth.start('microsoft'),
+  );
+  app.post('/api/accounts/migadu', async (req) => {
+    const { email, password, name } = z
+      .strictObject({
+        email: z.email().max(320),
+        password: z.string().min(1).max(1024),
+        name: z.string().trim().max(1024).optional(),
+      })
+      .parse(req.body);
+    const a = await auth.connectMigadu(email, password, name);
+    // A reconnect may carry a new password; drop the session opened with the old one.
+    await engine.reset(a.id);
+    emit({ type: 'accounts.changed', accountId: a.id });
+    engine.wake(a.id);
+    return a;
+  });
   app.get('/oauth2/callback', async (req) => {
     const q = z
       .object({
@@ -191,7 +223,7 @@ export function service(
       auth.completeAttempt(attemptId, {
         status: 'error',
         code: 'authorization_failed',
-        message: 'Google authorization failed',
+        message: 'Authorization failed',
       });
       throw error;
     }
@@ -209,13 +241,14 @@ export function service(
   });
   registerCalendar(app, store, auth, emit);
   registerSettings(app, store, engine, auth, emit);
-  app.get<Route>('/api/accounts/google/attempts/:id', async (req) =>
-    auth.attempt(req.params.id),
-  );
-  app.delete<Route>('/api/accounts/google/attempts/:id', async (req, res) => {
-    auth.cancelAttempt(req.params.id);
-    return res.code(204).send();
-  });
+  for (const provider of ['google', 'microsoft']) {
+    const path = '/api/accounts/' + provider + '/attempts/:id';
+    app.get<Route>(path, async (req) => auth.attempt(req.params.id));
+    app.delete<Route>(path, async (req, res) => {
+      auth.cancelAttempt(req.params.id);
+      return res.code(204).send();
+    });
+  }
   const historyKey = 'searchHistory';
   const history = (a: string) =>
     store.get<import('@ultrahuman/core').SearchHistoryEntry[]>(

@@ -255,7 +255,9 @@ export type Modifier =
   | { type: 'discardDraft'; accountId: AccountId; draftId: DraftId }
   | { type: 'markRead'; accountId: AccountId; threadIds: ThreadId[]; read: boolean }
   | { type: 'star'; accountId: AccountId; threadIds: ThreadId[]; starred: boolean }
-  | { type: 'createLabel'; accountId: AccountId; name: string; color?: Label['color'] }
+  | { type: 'createLabel'; accountId: AccountId; name: string; color?: Label['color'];
+      /** Outlook has both. Defaults to a category; Gmail and IMAP ignore it. */
+      kind?: 'folder' | 'category' }
   | { type: 'unsubscribe'; accountId: AccountId; threadId: ThreadId; messageId: MessageId };
 
 export type ThemePreference = 'auto'|'origin-auto'|'snow'|'carbon'|'light'|'dark';

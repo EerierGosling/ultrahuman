@@ -2,7 +2,7 @@
 
 A from-scratch, 1:1 clone of the [Superhuman](https://superhuman.com) email client, built for one person's daily use and as a base for layering custom features and data sources on top of a mail client that is fully local.
 
-Everything runs on your machine: an Electron shell (`apps/desktop`) hosts a React renderer (`apps/web`) that talks to a local Node sync service (`apps/server`), which mirrors your Gmail into SQLite. Nothing leaves the machine except calls to Google's own APIs.
+Everything runs on your machine: an Electron shell (`apps/desktop`) hosts a React renderer (`apps/web`) that talks to a local Node sync service (`apps/server`), which mirrors your Gmail, Outlook or Migadu mail into SQLite. Nothing leaves the machine except calls to your mail provider's own servers.
 
 > **Status (2026-11-29): development is paused.** The app is feature-complete for daily Gmail use in a browser (inbox, splits, reader, compose, search, snooze/reminders/send-later, labels, contacts, calendar, settings, command palette, full keyboard map, Snow/Carbon and Light/Dark Origin themes) and has been the author's daily driver since 2026-11-24. Desktop packaging exists but is untested on macOS; AI features and team/multiplayer features are out of scope. See [Status](#status-at-pause) below and `docs/FOLLOWUPS.md`.
 
@@ -42,7 +42,7 @@ Superhuman is fast because it is local-first: a SQLite mirror of the mailbox, op
 Key decisions (details in `docs/ARCHITECTURE.md`):
 
 - **The sync service is a separate Node process**, not Electron's main process: native SQLite without ABI rebuilds, headless use from scripts and cron, and a stable local API.
-- **Gmail-shaped domain model** in `packages/core` (labels, threads, messages, history ids). Other providers would normalise into it.
+- **Gmail-shaped domain model** in `packages/core` (labels, threads, messages, history ids). Outlook and Migadu normalise into it.
 - **Optimistic modifiers** exactly like Superhuman: the UI applies the change in the same frame, the server persists and replays, WebSocket events confirm or revert.
 - **Fidelity from source.** Visuals, copy, timings and behaviour come from `docs/spec/*`, which were reverse-engineered from the real Superhuman web bundle. `packages/ui` reproduces the `--origin-*` design tokens and both theme families.
 
@@ -115,6 +115,8 @@ A quick look at the UI with no stack at all: `VITE_ULTRAHUMAN_FAKE=1 npm run dev
 3. Create an OAuth client of type **Desktop app** and put its ID and secret in `apps/server/.env` (see `apps/server/.env.example`). The file is gitignored.
 4. Run `npm run dev:server` and `npm run dev:web`, then add the account from the app's onboarding screen or with `curl -X POST http://127.0.0.1:7777/api/accounts/google/start` and open the returned URL.
 
+**Outlook and Migadu.** Outlook needs your own Entra app registration; Migadu needs only the mailbox password. Both are covered in `apps/server/README.md`. Calendar works with Google accounts only.
+
 Mail, attachments and tokens live under `~/.ultrahuman/` (tokens are mode 0600). The service binds to IPv4 loopback only. `ULTRAHUMAN_DATA_DIR`, `ULTRAHUMAN_PORT` and `ULTRAHUMAN_POLL_MS` are the main knobs; `apps/server/README.md` documents the rest, including the live-Gmail smoke test.
 
 For daily use, serve the production build rather than the dev server: `npm run build -w @ultrahuman/web && (cd apps/web && npx vite preview --port 5173)`.
@@ -165,7 +167,8 @@ Not done or not verified:
 
 - Desktop packaging and OS integration on macOS and Windows (built and smoke-tested on Linux only).
 - Remaining fidelity items and performance residuals (large newsletters still open in roughly 100–160 ms against a 100 ms budget), and the open follow-ups in `docs/FOLLOWUPS.md`.
-- AI features (`docs/spec/15`) and team/multiplayer features (`docs/spec/18`) beyond a local-only draft-share ACL. Outlook as a provider.
+- AI features (`docs/spec/15`) and team/multiplayer features (`docs/spec/18`) beyond a local-only draft-share ACL.
+- Outlook and Migadu accounts are covered by automated tests against local servers, not yet by daily use against the real services.
 - The Google OAuth consent screen is expected to be in Testing mode, so refresh tokens expire after seven days until it is published.
 
 ## Third-party material

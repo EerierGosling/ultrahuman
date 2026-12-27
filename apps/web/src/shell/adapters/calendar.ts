@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import type { Account } from '@ultrahuman/core'
 import {
   GoogleCalendarProvider,
+  hasCalendar,
   useAccountCalendarProvider,
 } from '../../components/calendar'
 import type { CalendarController } from '../../components/calendar/controller'
@@ -83,7 +84,7 @@ export function routeCalendar(
 export function useShellCalendar(account: Account, base: string) {
   const remote = useMemo(
     () =>
-      import.meta.env.VITE_ULTRAHUMAN_FAKE === '1'
+      import.meta.env.VITE_ULTRAHUMAN_FAKE === '1' || !hasCalendar(account)
         ? undefined
         : new GoogleCalendarProvider(
             account.id,
@@ -91,7 +92,7 @@ export function useShellCalendar(account: Account, base: string) {
             base,
             (input, init) => fetch(input, init),
           ),
-    [account.id, account.email, base],
+    [account.id, account.email, account.provider, base],
   )
   return useAccountCalendarProvider(remote)
 }

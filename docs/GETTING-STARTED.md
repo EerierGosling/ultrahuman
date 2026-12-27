@@ -37,6 +37,8 @@ Quick visual check without the stack: `VITE_ULTRAHUMAN_FAKE=1 npm run dev -w @ul
 3. Create an OAuth client of type **Desktop app**. Put the ID/secret in `apps/server/.env` (see `apps/server/.env.example`).
 4. Run the server (`npm run dev:server`) and the web app (`npm run dev:web`), open the app and use **Add account** (or `curl -X POST http://127.0.0.1:7777/api/accounts/google/start` and open the returned URL). Mail syncs into `~/.ultrahuman/`.
 
+Outlook needs your own Entra app registration; Migadu needs only the mailbox password. Both are covered in `apps/server/README.md`. Calendar works with Google accounts only.
+
 Details, env vars and the live smoke test: `apps/server/README.md`.
 
 ## 3. Desktop app

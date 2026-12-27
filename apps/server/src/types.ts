@@ -33,6 +33,8 @@ export type {
 export interface MailPage {
   ids: string[];
   next?: string;
+  /** Set on the last backfill page when the provider's history cursor comes from the walk itself. */
+  start?: string;
 }
 export interface HistoryPage extends MailPage {
   historyId: string;
@@ -52,6 +54,8 @@ export interface ReplayResult {
   message?: { id: string; threadId: string };
 }
 export interface MailProvider {
+  /** Release long-lived connections. The provider may reconnect if it is used again. */
+  close?(): Promise<void>;
   aliases?(): Promise<import('@ultrahuman/core').Alias[]>;
   patchAlias?(
     email: string,

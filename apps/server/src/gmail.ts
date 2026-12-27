@@ -13,13 +13,12 @@ import {
   type GmailMessage,
   type Part,
 } from './mime.js';
-import { oneClick } from './unsubscribe.js';
+import { unsubscribe } from './unsubscribe.js';
 import { labelChange, maxStoredBodyBytes } from './model.js';
 import {
   Fault,
   type Account,
   type Contact,
-  type Draft,
   type Label,
   type MailProvider,
   type Message,
@@ -616,54 +615,10 @@ export class Gmail implements MailProvider {
         ).ids.length
       )
         return {};
-      const msg = ctx.parent;
-      const headerUrl = /<(https?:\/\/[^<>\s]+)>/i.exec(
-        msg?.listUnsubscribe ?? '',
-      )?.[1];
-      if (
-        headerUrl?.toLowerCase().startsWith('https://') &&
-        /^list-unsubscribe=one-click$/i.test(
-          msg?.listUnsubscribePost?.trim() ?? '',
-        )
-      ) {
-        await oneClick(new URL(headerUrl), () => ctx.beginOneClick?.());
-        return {};
-      }
-      const mailto = /<mailto:([^>]+)>/i.exec(
-        ctx.parent?.listUnsubscribe ?? '',
-      )?.[1];
-      if (!mailto) {
-        const anchor = msg?.bodyHtml?.matchAll(
-          /<a\b[^>]*?\shref\s*=\s*(["'])(https?:\/\/[^"'<>]+)\1[^>]*>([\s\S]*?)<\/a>/gi,
-        );
-        const bodyLink = Array.from(anchor ?? [])
-          .find((match) =>
-            /unsubscribe|manage\s+preferences/i.test(
-              match[3]!.replace(/<[^>]*>/g, ''),
-            ),
-          )?.[2]
-          ?.replaceAll('&amp;', '&');
-        const actionUrl = headerUrl ?? bodyLink;
-        if (actionUrl && URL.canParse(actionUrl))
-          return { actionUrl: new URL(actionUrl).href };
-        throw new Fault(422, 'No unsubscribe target');
-      }
-      const url = new URL('mailto:' + mailto);
-      const d: Draft = {
-        id: ctx.key,
-        accountId: m.accountId,
-        kind: 'new',
-        from: { email: this.account.email },
-        to: [{ email: decodeURIComponent(url.pathname) }],
-        cc: [],
-        bcc: [],
-        subject: url.searchParams.get('subject') ?? 'unsubscribe',
-        bodyHtml: 'Unsubscribe',
-        attachments: [],
-        updatedAt: Date.now(),
-      };
+      const action = await unsubscribe(this.account, ctx);
+      if ('result' in action) return action.result;
       await this.mutate('/messages/send', 'POST', {
-        raw: await mime(d, { ...ctx, parent: undefined }),
+        raw: await mime(action.mail, { ...ctx, parent: undefined }),
       });
       return {};
     }

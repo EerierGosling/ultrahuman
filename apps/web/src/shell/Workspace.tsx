@@ -24,8 +24,9 @@ import {
   useRoute,
 } from '../data/router'
 import { preferences } from '../data/preferences'
-import { CalendarInvite, useRoutedCalendarController, validDay } from '../components/calendar'
+import { CalendarInvite, hasCalendar, useRoutedCalendarController, validDay } from '../components/calendar'
 import {
+  calendarCommands,
   routeCalendar,
   useShellCalendar,
   calendarTitle,
@@ -262,7 +263,21 @@ export function Workspace({
     navigate({ kind: 'list', accountIndex: index, listId })
   }
   const mail = () => go(preferences.getState().lastLists[account.id] ?? 'inbox')
-  const calendar = () => calendarController.setView('week')
+  const calendarUnavailable = () =>
+    enqueue({ children: 'Calendar is only available for Google accounts' })
+  const calendar = () =>
+    hasCalendar(account) ? calendarController.setView('week') : calendarUnavailable()
+  // A link or restored tab can still name a calendar this account does not have.
+  useEffect(() => {
+    if (!isCalendar || hasCalendar(account)) return
+    history.replaceState({}, '', href({
+      kind: 'list',
+      accountIndex: index,
+      listId: preferences.getState().lastLists[account.id] ?? 'inbox',
+    }))
+    window.dispatchEvent(new Event('popstate'))
+    calendarUnavailable()
+  }, [isCalendar, account.id, account.provider, index])
   function closeCalendar() {
     if (!background.current) {
       mail()
@@ -311,6 +326,10 @@ export function Workspace({
       return true
     }
     if (routeSettings(id, account.id)) return true
+    if (calendarCommands.has(id) && !hasCalendar(account)) {
+      if (!id.startsWith('CLOSE_')) calendarUnavailable()
+      return true
+    }
     return routeCalendar(
       id,
       arg,

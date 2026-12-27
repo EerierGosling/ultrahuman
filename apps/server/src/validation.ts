@@ -118,6 +118,7 @@ export const modifier: z.ZodType<Modifier> = z.discriminatedUnion('type', [
     accountId,
     name: labelName,
     color: z.object({ background: z.string(), text: z.string() }).nullish(),
+    kind: z.enum(['folder', 'category']).optional(),
   }),
   z.object({
     type: z.literal('unsubscribe'),

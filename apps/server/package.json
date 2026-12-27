@@ -16,6 +16,7 @@
     "@ultrahuman/core": "*",
     "better-sqlite3": "^12.4.0",
     "fastify": "^5.12.8",
+    "imapflow": "^2.15.2",
     "nodemailer": "^8.0.0",
     "stream-json": "^1.9.1",
     "ws": "^8.18.0",
@@ -25,10 +26,13 @@
     "@types/better-sqlite3": "^7.6.0",
     "@types/mailparser": "^3.4.0",
     "@types/nodemailer": "^7.0.0",
+    "@types/smtp-server": "^3.5.13",
     "@types/stream-json": "^1.7.0",
     "@types/ws": "^8.18.0",
     "@ultrahuman/gmail-mock": "file:../../packages/gmail-mock",
+    "imapkit": "^6.5.0",
     "mailparser": "^3.7.0",
+    "smtp-server": "^3.23.4",
     "tsx": "^4.20.0"
   }
 }

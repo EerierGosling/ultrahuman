@@ -3,13 +3,29 @@ import '../settings/settings.css'
 import { MailWordmark } from '../settings/SettingsGlyph'
 import { useEffect, useRef, useState } from 'react'
 import type { Account } from '@ultrahuman/core'
+import { ApiError } from '../../data/api/client'
 import { useRuntime, useAccounts } from '../../data/hooks'
 import { native } from '../settings/theme'
 import { settings, palette, useSettings } from '../settings/store'
+import { endpoints } from '../../data/api/endpoints'
 type Flow = {
   phase: 'idle' | 'starting' | 'waiting' | 'error'
   url?: string
   message?: string
+}
+type OAuthProvider = 'google' | 'microsoft'
+/** The service answers failures as {error}; show that sentence rather than the JSON around it. */
+function reason(error: unknown) {
+  if (error instanceof ApiError)
+    try {
+      const { error: text } = JSON.parse(error.message)
+      if (typeof text === 'string') return text
+    } catch {
+      // Not a structured failure.
+    }
+  return error instanceof Error
+    ? error.message
+    : 'Sorry, something went wrong! Please try again later.'
 }
 type Props = { onConnected: (account: Account) => void }
 export function AuthButtons({
@@ -21,6 +37,7 @@ export function AuthButtons({
     [flow, set] = useState<Flow>({ phase: 'idle' })
   const [known, setKnown] = useState<string[]>([])
   const [restore, offerRestore] = useState<Account[]>([])
+  const [migadu, setMigadu] = useState(false)
   const done = useRef(onConnected)
   done.current = onConnected
   function cancel() {
@@ -110,17 +127,38 @@ export function AuthButtons({
       popup.location.href = url
     }
   }
-  async function start() {
-    const token = ++seq.current
+  function begin() {
     offerRestore([])
     setKnown(rt.accounts.getState().items.map((a) => a.id))
     set({ phase: 'starting' })
+    return ++seq.current
+  }
+  async function connectMigadu(form: FormData) {
+    const token = begin()
+    try {
+      // Completion arrives through accounts.changed, exactly as it does for OAuth.
+      await rt.api.post(endpoints.migadu, {
+        email: String(form.get('email')).trim(),
+        password: String(form.get('password')),
+        name: String(form.get('name')).trim() || undefined,
+      })
+      if (seq.current === token) await rt.loadAccounts()
+    } catch (e) {
+      if (seq.current !== token) return
+      cancel()
+      set({ phase: 'error', message: reason(e) })
+    }
+  }
+  async function start(provider: OAuthProvider) {
+    const token = begin()
     const reserved = native() ? undefined : window.open('about:blank', '_blank')
     if (reserved) reserved.opener = null
     try {
-      await native()?.setPendingAuthProvider('google')
+      await native()?.setPendingAuthProvider(provider)
       const { url } = await rt.api.post<{ url: string }>(
-        '/api/accounts/google/start',
+        provider === 'microsoft'
+          ? endpoints.microsoftStart
+          : endpoints.oauthStart,
         undefined,
       )
       if (seq.current !== token) {
@@ -140,10 +178,7 @@ export function AuthButtons({
         cancel()
         set({
           phase: 'error',
-          message:
-            e instanceof Error
-              ? e.message
-              : 'Sorry, something went wrong! Please try again later.',
+          message: reason(e),
         })
       }
     }
@@ -157,14 +192,19 @@ export function AuthButtons({
       >
         {!pending ? (
           <>
-            <button className={cls} onClick={start}>
+            <button className={cls} onClick={() => start('google')}>
               Sign in with Google
             </button>
-            <span title="Microsoft sign-in is not available in Ultrahuman">
-              <button className={cls} disabled>
-                Sign in with Microsoft
-              </button>
-            </span>
+            <button className={cls} onClick={() => start('microsoft')}>
+              Sign in with Microsoft
+            </button>
+            <button
+              className={cls}
+              aria-expanded={migadu}
+              onClick={() => setMigadu(!migadu)}
+            >
+              Sign in with Migadu
+            </button>
           </>
         ) : (
           <>
@@ -184,6 +224,33 @@ export function AuthButtons({
           </>
         )}
       </div>
+      {migadu && (
+        // Stay mounted while connecting so a rejected password does not clear the form.
+        <form
+          className="MigaduForm"
+          hidden={pending}
+          onSubmit={(e) => {
+            e.preventDefault()
+            void connectMigadu(new FormData(e.currentTarget))
+          }}
+        >
+          <label>
+            Email address
+            <input name="email" type="email" autoComplete="username" required autoFocus />
+          </label>
+          <label>
+            Mailbox password
+            <input name="password" type="password" autoComplete="current-password" required />
+          </label>
+          <label>
+            Your name (optional)
+            <input name="name" autoComplete="name" />
+          </label>
+          <button type="submit" className="isPrimary">
+            Connect
+          </button>
+        </form>
+      )}
       <p
         role={flow.phase === 'error' ? 'alert' : 'status'}
         className="AddAccountOverlay-message"

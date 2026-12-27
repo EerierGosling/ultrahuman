@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import type { Account } from './types.js';
 import { Fault } from './types.js';
 import type { Store } from './store.js';
-import { googleEndpoints } from './endpoints.js';
-const scopes = [
+import { googleEndpoints, microsoftEndpoints } from './endpoints.js';
+import { verifyMailbox, type MailCredentials } from './imap.js';
+const googleScopes = [
   'https://mail.google.com/',
   ...[
     'userinfo.email',
@@ -16,16 +17,38 @@ const scopes = [
     'contacts.other.readonly',
   ].map((s) => 'https://www.googleapis.com/auth/' + s),
 ];
+const microsoftScopes = [
+  'offline_access',
+  'openid',
+  'email',
+  'profile',
+  'User.Read',
+  'Mail.ReadWrite',
+  'Mail.Send',
+  'MailboxSettings.ReadWrite',
+  'Contacts.Read',
+];
+export type OAuthProvider = 'google' | 'microsoft';
+interface Profile {
+  email: string;
+  name?: string;
+  picture?: string;
+}
 interface Tokens {
   access_token: string;
   refresh_token?: string;
   expires_in: number;
   expires: number;
 }
+const label = (provider: OAuthProvider) =>
+  provider === 'google' ? 'Google' : 'Microsoft';
 export class Auth {
-  private urls = googleEndpoints();
+  private urls = { google: googleEndpoints(), microsoft: microsoftEndpoints() };
   private connecting: Promise<unknown> = Promise.resolve();
-  private states = new Map<string, { verifier: string; expires: number }>();
+  private states = new Map<
+    string,
+    { provider: OAuthProvider; verifier: string; expires: number }
+  >();
   private attempts = new Map<
     string,
     {
@@ -68,15 +91,28 @@ export class Auth {
     readonly redirect: string,
     readonly store: Store,
   ) {}
-  credentials() {
+  credentials(provider: OAuthProvider): Record<string, string> {
+    if (provider === 'microsoft') {
+      // A Mobile/Desktop registration is a public client: PKCE only, no secret.
+      const client_id = process.env.MICROSOFT_CLIENT_ID;
+      if (!client_id)
+        throw new Fault(503, 'Configure a Microsoft application (client) ID');
+      return { client_id };
+    }
     const { GOOGLE_CLIENT_ID: client_id, GOOGLE_CLIENT_SECRET: client_secret } =
       process.env;
     if (!client_id || !client_secret)
       throw new Fault(503, 'Configure Google Desktop app credentials');
     return { client_id, client_secret };
   }
-  start() {
-    const { client_id } = this.credentials();
+  /** Entra only accepts http loopback redirects on the literal host "localhost". */
+  private redirectFor(provider: OAuthProvider) {
+    return provider === 'microsoft'
+      ? this.redirect.replace('//127.0.0.1', '//localhost')
+      : this.redirect;
+  }
+  start(provider: OAuthProvider = 'google') {
+    const { client_id } = this.credentials(provider);
     for (const [id, s] of this.states)
       if (s.expires < Date.now()) this.states.delete(id);
     // Bound memory held for abandoned flows; evict the oldest pending state first.
@@ -84,14 +120,22 @@ export class Auth {
       this.states.delete(this.states.keys().next().value!);
     const state = randomBytes(32).toString('base64url'),
       verifier = randomBytes(48).toString('base64url');
-    this.states.set(state, { verifier, expires: Date.now() + 600000 });
+    this.states.set(state, {
+      provider,
+      verifier,
+      expires: Date.now() + 600000,
+    });
     const params = new URLSearchParams({
-      client_id,
-      redirect_uri: this.redirect,
+      client_id: client_id!,
+      redirect_uri: this.redirectFor(provider),
       response_type: 'code',
-      access_type: 'offline',
-      prompt: 'consent',
-      scope: scopes.join(' '),
+      ...(provider === 'google'
+        ? {
+            access_type: 'offline',
+            prompt: 'consent',
+            scope: googleScopes.join(' '),
+          }
+        : { prompt: 'select_account', scope: microsoftScopes.join(' ') }),
       state,
       code_challenge_method: 'S256',
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
@@ -104,18 +148,21 @@ export class Auth {
       expires: Date.now() + 600000,
       value: { status: 'waiting' },
     });
-    return { attemptId, url: this.urls.authorize + '?' + params };
+    return { attemptId, url: this.urls[provider].authorize + '?' + params };
   }
-  private async exchange(params: Record<string, string>) {
-    const response = await fetch(this.urls.token, {
+  private async exchange(
+    provider: OAuthProvider,
+    params: Record<string, string>,
+  ) {
+    const response = await fetch(this.urls[provider].token, {
       method: 'POST',
-      body: new URLSearchParams({ ...this.credentials(), ...params }),
+      body: new URLSearchParams({ ...this.credentials(provider), ...params }),
       signal: AbortSignal.timeout(30000),
     });
     if (!response.ok)
       throw new Fault(
         response.status >= 500 ? 503 : 401,
-        'Google token exchange failed',
+        label(provider) + ' token exchange failed',
       );
     const tokens = (await response.json()) as Tokens;
     tokens.expires = Date.now() + tokens.expires_in * 1000;
@@ -124,74 +171,122 @@ export class Auth {
   private path(id: string) {
     return join(this.dir, 'tokens', id + '.json');
   }
-  private async save(id: string, tokens: Tokens) {
+  private async save(id: string, tokens: Tokens | MailCredentials) {
     await mkdir(join(this.dir, 'tokens'), { recursive: true, mode: 0o700 });
     const path = this.path(id),
       tmp = path + '.' + randomUUID();
     await writeFile(tmp, JSON.stringify(tokens), { mode: 0o600, flag: 'wx' });
     await rename(tmp, path);
   }
-  /** Google reported an error for this flow: retire the state so its code can never be exchanged. */
+  /** The provider reported an error for this flow: retire the state so its code can never be exchanged. */
   deny(state: string): never {
+    const provider = this.states.get(state)?.provider;
     this.states.delete(state);
-    throw new Fault(400, 'Google authorization was denied or failed');
+    throw new Fault(
+      400,
+      (provider ? label(provider) + ' authorization' : 'Authorization') +
+        ' was denied or failed',
+    );
+  }
+  private async profile(
+    provider: OAuthProvider,
+    token: string,
+  ): Promise<Profile> {
+    const res = await fetch(
+      provider === 'google'
+        ? this.urls.google.userinfo
+        : this.urls.microsoft.graph +
+            '/me?$select=displayName,mail,userPrincipalName',
+      {
+        headers: { Authorization: 'Bearer ' + token },
+        signal: AbortSignal.timeout(30000),
+      },
+    );
+    if (!res.ok) throw new Fault(502, label(provider) + ' profile unavailable');
+    if (provider === 'google') {
+      const value = (await res.json()) as Profile & { verified_email: boolean };
+      if (!value.verified_email || !value.email)
+        throw new Fault(403, 'Google email unverified');
+      return value;
+    }
+    const value = (await res.json()) as {
+      displayName?: string;
+      mail?: string | null;
+      userPrincipalName?: string;
+    };
+    const email = value.mail || value.userPrincipalName;
+    if (!email?.includes('@'))
+      throw new Fault(403, 'This Microsoft account has no mailbox');
+    return { email, name: value.displayName };
   }
   async callback(state: string, code: string) {
     const pending = this.states.get(state);
     this.states.delete(state);
     if (!pending || pending.expires < Date.now() || !code)
       throw new Fault(400, 'Invalid or expired authorization');
-    const tokens = await this.exchange({
+    const { provider } = pending;
+    const tokens = await this.exchange(provider, {
       code,
       grant_type: 'authorization_code',
       code_verifier: pending.verifier,
-      redirect_uri: this.redirect,
+      redirect_uri: this.redirectFor(provider),
     });
-    const res = await fetch(this.urls.userinfo, {
-      headers: { Authorization: 'Bearer ' + tokens.access_token },
-      signal: AbortSignal.timeout(30000),
-    });
-    if (!res.ok) throw new Fault(502, 'Google profile unavailable');
-    const profile = (await res.json()) as {
-      email: string;
-      name?: string;
-      picture?: string;
-      verified_email: boolean;
-    };
-    if (!profile.verified_email || !profile.email)
-      throw new Fault(403, 'Google email unverified');
-    const registration = this.connecting
-      .catch(() => {})
-      .then(async () => {
-        const all = this.store.all<Account>('accounts', ''),
-          existing = all.find(
-            (a) => a.email.toLowerCase() === profile.email.toLowerCase(),
-          );
-        const account: Account = {
-          id: randomUUID(),
-          provider: 'gmail',
-          position: all.length,
-          createdAt: Date.now(),
-          ...existing,
-          email: profile.email,
-          displayName: profile.name ?? profile.email,
-          avatarUrl: profile.picture,
-          aliases: existing?.aliases ?? [
-            { email: profile.email, isDefault: true, isPrimary: true },
-          ],
-        };
+    return this.register(
+      provider === 'google' ? 'gmail' : 'outlook',
+      await this.profile(provider, tokens.access_token),
+      async (existing) => {
         if (!tokens.refresh_token && existing)
           tokens.refresh_token = (
             JSON.parse(await readFile(this.path(existing.id), 'utf8')) as Tokens
           ).refresh_token;
         if (!tokens.refresh_token)
-          throw new Fault(401, 'Google offline access required');
-        await this.save(account.id, tokens);
+          throw new Fault(401, label(provider) + ' offline access required');
+        return tokens;
+      },
+    );
+  }
+  /** Password accounts are checked against both mail servers before anything is stored. */
+  async connectMigadu(email: string, password: string, name?: string) {
+    const credentials = { username: email, password };
+    await verifyMailbox(credentials);
+    return this.register('imap', { email, name }, async () => credentials);
+  }
+  private register(
+    provider: Account['provider'],
+    profile: Profile,
+    secrets: (existing?: Account) => Promise<Tokens | MailCredentials>,
+  ) {
+    const registration = this.connecting
+      .catch(() => {})
+      .then(async () => {
+        const all = this.store.all<Account>('accounts', ''),
+          existing = all.find(
+            (a) =>
+              a.provider === provider &&
+              a.email.toLowerCase() === profile.email.toLowerCase(),
+          );
+        const account: Account = {
+          id: randomUUID(),
+          position: all.length,
+          createdAt: Date.now(),
+          ...existing,
+          provider,
+          email: profile.email,
+          displayName: profile.name || existing?.displayName || profile.email,
+          avatarUrl: profile.picture,
+          aliases: existing?.aliases ?? [
+            { email: profile.email, isDefault: true, isPrimary: true },
+          ],
+        };
+        await this.save(account.id, await secrets(existing));
         this.store.put('accounts', '', account.id, account);
         return account;
       });
     this.connecting = registration;
     return registration;
+  }
+  async password(id: string) {
+    return JSON.parse(await readFile(this.path(id), 'utf8')) as MailCredentials;
   }
   token(id: string, force = false) {
     const active = this.refreshing.get(id);
@@ -203,11 +298,16 @@ export class Auth {
     return request;
   }
   private async load(id: string, force: boolean) {
+    const provider =
+      this.store.get<Account>('accounts', '', id)?.provider === 'outlook'
+        ? 'microsoft'
+        : 'google';
     const tokens = JSON.parse(await readFile(this.path(id), 'utf8')) as Tokens;
     if (!force && tokens.expires > Date.now() + 60000)
       return tokens.access_token;
-    if (!tokens.refresh_token) throw new Fault(401, 'Reconnect Google account');
-    const fresh = await this.exchange({
+    if (!tokens.refresh_token)
+      throw new Fault(401, 'Reconnect ' + label(provider) + ' account');
+    const fresh = await this.exchange(provider, {
       refresh_token: tokens.refresh_token,
       grant_type: 'refresh_token',
     });

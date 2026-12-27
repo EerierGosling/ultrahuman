@@ -96,6 +96,7 @@ export class Engine {
           }
         this.store.del('accounts', '', a);
       })();
+      await this.providers.get(a)?.close?.();
       this.providers.delete(a);
       this.status.delete(a);
       this.due.delete(a);
@@ -144,6 +145,12 @@ export class Engine {
       this.providers.set(id, p);
     }
     return p;
+  }
+  /** Rebuild the provider on next use, after its credentials changed. */
+  async reset(id: string) {
+    const p = this.providers.get(id);
+    this.providers.delete(id);
+    await p?.close?.();
   }
   private lane<T>(id: string, fn: () => Promise<T>) {
     const prev = this.lanes.get(id) ?? Promise.resolve();
@@ -588,6 +595,8 @@ export class Engine {
           }
           s.db.prepare('DELETE FROM rescan_stale WHERE account=?').run(a);
           cp.initial = false;
+          if ('start' in page && typeof page.start === 'string')
+            cp.start = page.start;
         } else if ('historyId' in page && typeof page.historyId === 'string') {
           cp.start = page.historyId;
           cp.lastSyncedAt = Date.now();
@@ -907,5 +916,8 @@ export class Engine {
       ...this.downloads.values(),
       ...this.imports.values(),
     ]);
+    await Promise.allSettled(
+      [...this.providers.values()].map((p) => p.close?.()),
+    );
   }
 }

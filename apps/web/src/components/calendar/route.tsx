@@ -1,3 +1,4 @@
+import type { Account } from '@ultrahuman/core'
 import { useContext, useEffect, useMemo } from 'react'
 import { AccountContext, useAccounts, useRuntime } from '../../data/hooks'
 import { href, navigate, useRoute } from '../../data/router'
@@ -23,6 +24,9 @@ export function useCalendarRefresh(
     [runtime, provider, account],
   )
 }
+/** Calendar is backed by Google's API; other mail providers have none to show yet. */
+export const hasCalendar = (account: Pick<Account, 'provider'>) =>
+  account.provider === 'gmail' || import.meta.env.VITE_ULTRAHUMAN_FAKE === '1'
 const accountProviders = new WeakMap<Runtime, Map<string, CalendarProvider>>()
 /** All three surfaces share writes, range invalidations and fake account data. */
 export function useAccountCalendarProvider(provided?: CalendarProvider) {
@@ -36,6 +40,7 @@ export function useAccountCalendarProvider(provided?: CalendarProvider) {
   const provider = useMemo(() => {
     if (provided) return provided
     if (!account) return undefined
+    if (!hasCalendar(account)) return undefined
     let providers = accountProviders.get(runtime)
     if (!providers) {
       providers = new Map()

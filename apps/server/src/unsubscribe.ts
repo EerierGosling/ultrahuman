@@ -1,7 +1,13 @@
 import { lookup } from 'node:dns/promises';
 import { request } from 'node:https';
 import { BlockList } from 'node:net';
-import { Fault } from './types.js';
+import {
+  Fault,
+  type Account,
+  type Draft,
+  type ReplayContext,
+  type ReplayResult,
+} from './types.js';
 
 // Pin the validated destination for the entire request. Unsubscribe URLs come from mail.
 const reserved = new BlockList();
@@ -66,4 +72,55 @@ export async function oneClick(url: URL, recordAttempt: () => void) {
     );
     req.end('List-Unsubscribe=One-Click');
   });
+}
+
+/** One-click first, then a mailto the provider must send, then a link for the user to open. */
+export async function unsubscribe(
+  account: Account,
+  ctx: ReplayContext,
+): Promise<{ result: ReplayResult } | { mail: Draft }> {
+  const msg = ctx.parent;
+  const headerUrl = /<(https?:\/\/[^<>\s]+)>/i.exec(
+    msg?.listUnsubscribe ?? '',
+  )?.[1];
+  if (
+    headerUrl?.toLowerCase().startsWith('https://') &&
+    /^list-unsubscribe=one-click$/i.test(msg?.listUnsubscribePost?.trim() ?? '')
+  ) {
+    await oneClick(new URL(headerUrl), () => ctx.beginOneClick?.());
+    return { result: {} };
+  }
+  const mailto = /<mailto:([^>]+)>/i.exec(msg?.listUnsubscribe ?? '')?.[1];
+  if (!mailto) {
+    const anchor = msg?.bodyHtml?.matchAll(
+      /<a\b[^>]*?\shref\s*=\s*(["'])(https?:\/\/[^"'<>]+)\1[^>]*>([\s\S]*?)<\/a>/gi,
+    );
+    const bodyLink = Array.from(anchor ?? [])
+      .find((match) =>
+        /unsubscribe|manage\s+preferences/i.test(
+          match[3]!.replace(/<[^>]*>/g, ''),
+        ),
+      )?.[2]
+      ?.replaceAll('&amp;', '&');
+    const actionUrl = headerUrl ?? bodyLink;
+    if (actionUrl && URL.canParse(actionUrl))
+      return { result: { actionUrl: new URL(actionUrl).href } };
+    throw new Fault(422, 'No unsubscribe target');
+  }
+  const url = new URL('mailto:' + mailto);
+  return {
+    mail: {
+      id: ctx.key,
+      accountId: account.id,
+      kind: 'new',
+      from: { email: account.email },
+      to: [{ email: decodeURIComponent(url.pathname) }],
+      cc: [],
+      bcc: [],
+      subject: url.searchParams.get('subject') ?? 'unsubscribe',
+      bodyHtml: 'Unsubscribe',
+      attachments: [],
+      updatedAt: Date.now(),
+    },
+  };
 }

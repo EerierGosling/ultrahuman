@@ -249,6 +249,7 @@ export class Modifiers {
     accountId: string,
     name: string,
     apply: (id: string) => void,
+    kind?: 'folder' | 'category',
   ) {
     const box = this.mailbox(accountId)
     const persistedLabel = () =>
@@ -278,7 +279,7 @@ export class Modifiers {
         return
       }
       const creation = this.dispatchModifier(
-        { type: 'createLabel', accountId, name },
+        { type: 'createLabel', accountId, name, ...(kind ? { kind } : {}) },
         create,
       )
       if (await creation.settled) await applyCreatedLabel()

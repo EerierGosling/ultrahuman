@@ -36,6 +36,7 @@ it('matches every renderer URL builder and documented HTTP verb to the live rout
       gcal: endpoints.gcal('account', ['users', 'me', 'calendarList']),
       calendar: endpoints.calendar('account', 'id'),
       authAttempt: endpoints.authAttempt('id'),
+      microsoftAttempt: endpoints.microsoftAttempt('id'),
       alias: endpoints.alias('account', params.email!),
       signature: endpoints.signature('account', params.email!),
       autoLabel: endpoints.autoLabel('account', 'id'),
