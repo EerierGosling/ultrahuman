@@ -205,40 +205,47 @@ export function TutorialOverlayBar({
 }) {
   const step = steps[index]!,
     [wrong, setWrong] = useState(false)
+  // A phone has no keyboard, so tapping the key is the only way through there.
+  const touch = window.matchMedia?.('(hover: none) and (pointer: coarse)').matches
   useEffect(() => {
     setWrong(false)
     const handle = (e: KeyboardEvent) => {
-      if (
-        e.key === 'Tab' ||
-        e.repeat ||
-        ['Alt', 'Control', 'Shift', 'Meta'].includes(e.key)
-      )
-        return
-      const key = (e.metaKey || e.ctrlKey ? 'mod+' : '') + e.key.toLowerCase()
-      if (key === step.key) {
+      if (['Alt', 'Control', 'Shift', 'Meta'].includes(e.key)) return
+      const mod = e.metaKey || e.ctrlKey,
+        key = (mod ? 'mod+' : '') + e.key.toLowerCase(),
+        right = key === step.key && !e.shiftKey && !e.altKey
+      // Leave browser shortcuts such as reload alone.
+      if (mod && !right) return
+      // Escape still closes a tutorial replayed from settings, and Tab still moves focus.
+      if (right || !['Escape', 'Tab'].includes(e.key)) {
         e.preventDefault()
         e.stopImmediatePropagation()
-        next()
-      } else if (!e.metaKey && !e.ctrlKey) setWrong(true)
+      }
+      if (e.repeat) return
+      if (right) next()
+      else setWrong(true)
     }
     window.addEventListener('keydown', handle, true)
     return () => window.removeEventListener('keydown', handle, true)
   }, [index, step, next])
+  const label = step.key.replace(
+      'mod+',
+      /Mac/.test(navigator.platform) ? '⌘ ' : 'Ctrl + ',
+    ),
+    className = 'TutorialOverlayBar-keystroke ' + (wrong ? 'error' : '')
   return (
     <footer className="TutorialOverlayBar">
       <div>
         <h2>{step.title}</h2>
         <p>{step.instruction}</p>
       </div>
-      <button
-        className={'TutorialOverlayBar-keystroke ' + (wrong ? 'error' : '')}
-        onClick={next}
-      >
-        {step.key.replace(
-          'mod+',
-          /Mac/.test(navigator.platform) ? '⌘ ' : 'Ctrl + ',
-        )}
-      </button>
+      {touch ? (
+        <button className={className} onClick={next}>
+          {label}
+        </button>
+      ) : (
+        <span className={className}>{label}</span>
+      )}
     </footer>
   )
 }

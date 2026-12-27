@@ -9,6 +9,8 @@ import { native } from '../settings/theme'
 import { settings, palette, useSettings } from '../settings/store'
 import { endpoints } from '../../data/api/endpoints'
 type Flow = {
+  /** The outgoing server could not be reached, but the account can still receive. */
+  offerReceiving?: boolean
   phase: 'idle' | 'starting' | 'waiting' | 'error'
   url?: string
   message?: string
@@ -27,6 +29,73 @@ function reason(error: unknown) {
     ? error.message
     : 'Sorry, something went wrong! Please try again later.'
 }
+interface MailServer {
+  host: string
+  port: number
+  security: 'tls' | 'starttls'
+}
+const ports = {
+  imap: { tls: '993', starttls: '143' },
+  smtp: { tls: '465', starttls: '587' },
+}
+const field = (form: HTMLFormElement, name: string) =>
+  form.elements.namedItem(name) as HTMLInputElement
+const text = (form: FormData, name: string) =>
+  String(form.get(name) ?? '').trim() || undefined
+const server = (form: FormData, kind: 'imap' | 'smtp') => {
+  const host = text(form, kind + 'Host')
+  return (
+    host && {
+      host,
+      port: Number(form.get(kind + 'Port')),
+      security: String(form.get(kind + 'Security')),
+    }
+  )
+}
+function ServerFields({ kind, label }: { kind: 'imap' | 'smtp'; label: string }) {
+  return (
+    <div className="MailboxForm-server">
+      <label>
+        {label} server
+        <input
+          name={kind + 'Host'}
+          placeholder={kind + '.example.com'}
+          required={kind === 'imap'}
+          autoCapitalize="none"
+          spellCheck={false}
+        />
+      </label>
+      <label>
+        Port
+        <input
+          name={kind + 'Port'}
+          aria-label={label + ' port'}
+          type="number"
+          min={1}
+          max={65535}
+          defaultValue={ports[kind].tls}
+          required
+        />
+      </label>
+      <label>
+        Security
+        <select
+          name={kind + 'Security'}
+          aria-label={label + ' security'}
+          defaultValue="tls"
+          onChange={(e) => {
+            const port = field(e.currentTarget.form!, kind + 'Port')
+            if (Object.values(ports[kind]).includes(port.value))
+              port.value = ports[kind][e.currentTarget.value as 'tls' | 'starttls']
+          }}
+        >
+          <option value="tls">TLS</option>
+          <option value="starttls">STARTTLS</option>
+        </select>
+      </label>
+    </div>
+  )
+}
 type Props = { onConnected: (account: Account) => void }
 export function AuthButtons({
   onConnected,
@@ -37,7 +106,8 @@ export function AuthButtons({
     [flow, set] = useState<Flow>({ phase: 'idle' })
   const [known, setKnown] = useState<string[]>([])
   const [restore, offerRestore] = useState<Account[]>([])
-  const [migadu, setMigadu] = useState(false)
+  const [mailbox, setMailbox] = useState(false)
+  const mailboxForm = useRef<HTMLFormElement>(null)
   const done = useRef(onConnected)
   done.current = onConnected
   function cancel() {
@@ -133,20 +203,56 @@ export function AuthButtons({
     set({ phase: 'starting' })
     return ++seq.current
   }
-  async function connectMigadu(form: FormData) {
+  async function connectMailbox(form: FormData) {
     const token = begin()
     try {
       // Completion arrives through accounts.changed, exactly as it does for OAuth.
-      await rt.api.post(endpoints.migadu, {
-        email: String(form.get('email')).trim(),
+      const smtp = server(form, 'smtp')
+      await rt.api.post(endpoints.imap, {
+        email: text(form, 'email'),
         password: String(form.get('password')),
-        name: String(form.get('name')).trim() || undefined,
-      })
+        name: text(form, 'name'),
+        username: text(form, 'username'),
+        imap: server(form, 'imap'),
+        smtp: smtp && {
+          ...smtp,
+          username: text(form, 'smtpUsername'),
+          password: String(form.get('smtpPassword')) || undefined,
+        },
+        // Outlast the service's own limits so it can say which server failed.
+      }, 45_000)
       if (seq.current === token) await rt.loadAccounts()
     } catch (e) {
       if (seq.current !== token) return
       cancel()
-      set({ phase: 'error', message: reason(e) })
+      const blocked =
+        e instanceof ApiError && e.message.includes('"smtp_unreachable"')
+      set({
+        phase: 'error',
+        offerReceiving: blocked,
+        message: blocked
+          ? `This server can't reach ${text(form, 'smtpHost')}. Its hosting provider may block outgoing mail ports. You can still connect to receive mail.`
+          : reason(e),
+      })
+    }
+  }
+  /** Fill in the servers this domain publishes, without touching anything already typed. */
+  async function detect(form: HTMLFormElement) {
+    const email = field(form, 'email')
+    if (!email.value || !email.checkValidity() || field(form, 'imapHost').value)
+      return
+    const found = await rt.api
+      .get<Record<'imap' | 'smtp', MailServer | undefined>>(
+        endpoints.imapServers(email.value.trim()),
+      )
+      .catch(() => undefined)
+    if (!found?.imap || field(form, 'imapHost').value) return
+    for (const kind of ['imap', 'smtp'] as const) {
+      const value = found[kind]
+      if (!value || field(form, kind + 'Host').value) continue
+      field(form, kind + 'Host').value = value.host
+      field(form, kind + 'Port').value = String(value.port)
+      field(form, kind + 'Security').value = value.security
     }
   }
   async function start(provider: OAuthProvider) {
@@ -200,10 +306,10 @@ export function AuthButtons({
             </button>
             <button
               className={cls}
-              aria-expanded={migadu}
-              onClick={() => setMigadu(!migadu)}
+              aria-expanded={mailbox}
+              onClick={() => setMailbox(!mailbox)}
             >
-              Sign in with Migadu
+              Sign in with IMAP
             </button>
           </>
         ) : (
@@ -224,28 +330,54 @@ export function AuthButtons({
           </>
         )}
       </div>
-      {migadu && (
+      {mailbox && (
         // Stay mounted while connecting so a rejected password does not clear the form.
         <form
-          className="MigaduForm"
+          ref={mailboxForm}
+          className="MailboxForm"
           hidden={pending}
           onSubmit={(e) => {
             e.preventDefault()
-            void connectMigadu(new FormData(e.currentTarget))
+            void connectMailbox(new FormData(e.currentTarget))
           }}
         >
           <label>
             Email address
-            <input name="email" type="email" autoComplete="username" required autoFocus />
+            <input
+              name="email"
+              type="email"
+              autoComplete="username"
+              required
+              autoFocus
+              onBlur={(e) => void detect(e.currentTarget.form!)}
+            />
           </label>
           <label>
-            Mailbox password
+            Password
             <input name="password" type="password" autoComplete="current-password" required />
           </label>
           <label>
             Your name (optional)
             <input name="name" autoComplete="name" />
           </label>
+          <ServerFields kind="imap" label="Incoming (IMAP)" />
+          <ServerFields kind="smtp" label="Outgoing (SMTP)" />
+          <p>Leave the outgoing server blank to only receive mail.</p>
+          <details>
+            <summary>Different usernames or passwords</summary>
+            <label>
+              Username, if it is not your email address
+              <input name="username" autoCapitalize="none" spellCheck={false} />
+            </label>
+            <label>
+              Outgoing username
+              <input name="smtpUsername" autoCapitalize="none" spellCheck={false} />
+            </label>
+            <label>
+              Outgoing password
+              <input name="smtpPassword" type="password" autoComplete="off" />
+            </label>
+          </details>
           <button type="submit" className="isPrimary">
             Connect
           </button>
@@ -257,6 +389,18 @@ export function AuthButtons({
       >
         {flow.message ?? (pending ? 'Connecting your account…' : '')}
       </p>
+      {flow.offerReceiving && (
+        <button
+          className="isPrimary"
+          onClick={() => {
+            const form = mailboxForm.current!
+            field(form, 'smtpHost').value = ''
+            form.requestSubmit()
+          }}
+        >
+          Connect without sending
+        </button>
+      )}
       {restore.map((a) => (
         <button
           key={a.id}

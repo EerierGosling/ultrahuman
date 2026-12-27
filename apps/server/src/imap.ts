@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { resolveSrv } from 'node:dns/promises';
 import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import type Database from 'better-sqlite3';
@@ -11,7 +12,6 @@ import {
   type MessageStructureObject,
 } from 'imapflow';
 import SMTPConnection from 'nodemailer/lib/smtp-connection/index.js';
-import { migaduEndpoints } from './endpoints.js';
 import { messageId, mime } from './mime.js';
 import { flags, labelChange, maxStoredBodyBytes, searchTerms } from './model.js';
 import { unsubscribe } from './unsubscribe.js';
@@ -31,9 +31,54 @@ import {
   type ReplayResult,
 } from './types.js';
 
+export interface MailServer {
+  host: string;
+  port: number;
+  /** Plaintext is accepted for loopback servers only; see validation.ts. */
+  security: 'tls' | 'starttls' | 'none';
+}
 export interface MailCredentials {
   username: string;
   password: string;
+  imap: MailServer;
+  /** Absent for an account that only receives. A relay may have its own sign-in. */
+  smtp?: MailServer & { username?: string; password?: string };
+}
+/** Accounts saved before servers were configurable were all hosted at Migadu. */
+export function upgradeCredentials(
+  saved: Omit<MailCredentials, 'imap'> & { imap?: MailServer },
+): MailCredentials {
+  if (saved.imap) return { ...saved, imap: saved.imap };
+  return {
+    ...saved,
+    imap: { host: 'imap.migadu.com', port: 993, security: 'tls' },
+    smtp: { host: 'smtp.migadu.com', port: 465, security: 'tls' },
+  };
+}
+/** Servers a domain publishes in DNS (RFC 6186, RFC 8314). The caller shows them for confirmation. */
+export async function discoverServers(email: string) {
+  const domain = email.slice(email.lastIndexOf('@') + 1);
+  const find = async (tls: string, starttls: string) => {
+    for (const [service, security] of [
+      [tls, 'tls'],
+      [starttls, 'starttls'],
+    ] as const) {
+      const records = await resolveSrv(`${service}._tcp.${domain}`).catch(
+        () => [],
+      );
+      // A target of "." (reported as an empty name) says the service is not offered.
+      const [best] = records
+        .filter((r) => r.name && r.name !== '.')
+        .sort((l, r) => l.priority - r.priority || r.weight - l.weight);
+      if (best) return { host: best.name, port: best.port, security };
+    }
+    return undefined;
+  };
+  const [imap, smtp] = await Promise.all([
+    find('_imaps', '_imap'),
+    find('_submissions', '_submission'),
+  ]);
+  return { imap, smtp };
 }
 const headerNames = [
   'references',
@@ -113,7 +158,13 @@ const identity = (rfcId: string) => hash('message', rfcId.trim());
 
 function connect(credentials: MailCredentials) {
   return new ImapFlow({
-    ...migaduEndpoints().imap,
+    host: credentials.imap.host,
+    port: credentials.imap.port,
+    secure: credentials.imap.security === 'tls',
+    // True refuses to continue in plaintext when the server does not offer STARTTLS.
+    ...(credentials.imap.security === 'tls'
+      ? {}
+      : { doSTARTTLS: credentials.imap.security === 'starttls' }),
     auth: { user: credentials.username, pass: credentials.password },
     logger: false,
     disableAutoIdle: true,
@@ -123,8 +174,18 @@ function connect(credentials: MailCredentials) {
 }
 /** Connect and log in. Any failure up to here is certain to have sent nothing. */
 async function openSmtp(credentials: MailCredentials) {
+  const server = credentials.smtp;
+  if (!server)
+    throw new Fault(
+      422,
+      'This account only receives mail. Add an outgoing (SMTP) server to send.',
+    );
   const smtp = new SMTPConnection({
-    ...migaduEndpoints().smtp,
+    host: server.host,
+    port: server.port,
+    secure: server.security === 'tls',
+    requireTLS: server.security === 'starttls',
+    ignoreTLS: server.security === 'none',
     connectionTimeout: 15000,
     greetingTimeout: 15000,
   });
@@ -135,7 +196,10 @@ async function openSmtp(credentials: MailCredentials) {
       smtp.connect((error) => {
         if (error) return reject(error);
         smtp.login(
-          { user: credentials.username, pass: credentials.password },
+          {
+            user: server.username || credentials.username,
+            pass: server.password || credentials.password,
+          },
           (failure) => (failure ? reject(failure) : resolve()),
         );
       });
@@ -143,17 +207,20 @@ async function openSmtp(credentials: MailCredentials) {
   } catch (error) {
     smtp.on('error', () => {});
     smtp.close();
-    throw loginFault(error);
+    const fault = loginFault(error, 'outgoing (SMTP)');
+    // Lets the sign-in form offer to continue without sending.
+    if (fault.statusCode === 503) fault.details = { code: 'smtp_unreachable' };
+    throw fault;
   }
   // Later socket errors reach the caller through send(); an unhandled event would end the process.
   smtp.on('error', () => {});
   return smtp;
 }
-function loginFault(error: unknown) {
+function loginFault(error: unknown, server: string) {
   const failure = error as { authenticationFailed?: boolean; code?: string };
   return failure.authenticationFailed || failure.code === 'EAUTH'
-    ? new Fault(401, 'Migadu did not accept this address and password')
-    : new Fault(503, 'Could not reach the Migadu mail servers');
+    ? new Fault(401, `The ${server} server did not accept this username and password`)
+    : new Fault(503, `Could not connect to the ${server} server. Check its address, port and security.`);
 }
 export async function verifyMailbox(credentials: MailCredentials) {
   const imap = connect(credentials);
@@ -162,11 +229,16 @@ export async function verifyMailbox(credentials: MailCredentials) {
   try {
     const results = await Promise.allSettled([
       imap.connect(),
-      openSmtp(credentials).then((smtp) => smtp.quit()),
+      credentials.smtp &&
+        openSmtp(credentials).then((smtp) => smtp.quit()),
     ]);
     const failures = results
       .filter((r) => r.status === 'rejected')
-      .map((r) => (r.reason instanceof Fault ? r.reason : loginFault(r.reason)));
+      .map((r) =>
+        r.reason instanceof Fault
+          ? r.reason
+          : loginFault(r.reason, 'incoming (IMAP)'),
+      );
     // A definite rejection says more than a timeout on the other server.
     const failure =
       failures.find((f) => f.statusCode === 401) ?? failures[0];
@@ -286,7 +358,7 @@ export class Imap implements MailProvider {
       } catch (error) {
         drop();
         client.close();
-        throw loginFault(error);
+        throw loginFault(error, 'incoming (IMAP)');
       }
       return client;
     })();

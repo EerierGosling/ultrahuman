@@ -90,6 +90,14 @@ export function historyIds(history: Change[]) {
   }
   return [...ids];
 }
+/**
+ * Quota units, from developers.google.com/workspace/gmail/api/reference/quota.
+ * An account gets 6,000 a minute (10 ms each). Pacing leaves about a fifth for opening mail.
+ */
+const pace = 12.5;
+const cost = { list: 10, history: 2, thread: 40, fullThread: 120 };
+/** Small batches, so opening a conversation never waits long behind a sync page. */
+const batchSize = 10;
 export class Gmail implements MailProvider {
   private urls = googleEndpoints();
   private available = 0;
@@ -102,13 +110,15 @@ export class Gmail implements MailProvider {
     url: string,
     init: RequestInit = {},
     read = true,
-    cost = 1,
+    units = 1,
+    urgent = false,
   ) {
     let refresh = false;
     for (let attempt = 0; ; attempt++) {
       const start = Math.max(Date.now(), this.available);
-      this.available = start + cost * 12;
-      if (start > Date.now()) await delay(start - Date.now());
+      this.available = start + units * pace;
+      // Someone is waiting for an urgent request: book its units but send it now.
+      if (!urgent && start > Date.now()) await delay(start - Date.now());
       const auth = await this.token(attempt === 1 && refresh);
       const res = await fetch(url, {
         ...init,
@@ -135,9 +145,9 @@ export class Gmail implements MailProvider {
       );
     }
   }
-  private async get<T>(path: string): Promise<T> {
+  private async get<T>(path: string, units = 1, urgent = false): Promise<T> {
     return (
-      await this.request(this.urls.gmail + root + path)
+      await this.request(this.urls.gmail + root + path, {}, true, units, urgent)
     ).json() as Promise<T>;
   }
   private async mutate<T>(
@@ -272,9 +282,10 @@ export class Gmail implements MailProvider {
         query({
           pageToken: page,
           q,
-          maxResults: '40',
+          maxResults: String(q ? batchSize * 2 : batchSize),
           includeSpamTrash: 'true',
         }),
+      cost.list,
     );
     return {
       ids: res.threads?.map((t) => t.id) ?? [],
@@ -288,7 +299,8 @@ export class Gmail implements MailProvider {
       nextPageToken?: string;
     }>(
       '/history?' +
-        query({ startHistoryId: start, pageToken: page, maxResults: '100' }),
+        query({ startHistoryId: start, pageToken: page, maxResults: '25' }),
+      cost.history,
     );
     return {
       historyId: res.historyId,
@@ -352,8 +364,10 @@ export class Gmail implements MailProvider {
   }
   async threads(ids: string[], full = false) {
     const result = new Map<string, Message[]>();
-    for (let offset = 0; offset < ids.length; offset += 40) {
-      const group = ids.slice(offset, offset + 40);
+    const queue = [...ids];
+    let limited = 0;
+    while (queue.length) {
+      const group = queue.splice(0, batchSize);
       if (group.length === 1) {
         const id = group[0]!;
         try {
@@ -365,6 +379,8 @@ export class Gmail implements MailProvider {
                   encodeURIComponent(id) +
                   '?format=' +
                   (full ? 'full' : 'metadata'),
+                full ? cost.fullThread : cost.thread,
+                full,
               ),
               full,
             ),
@@ -403,7 +419,8 @@ export class Gmail implements MailProvider {
           body,
         },
         true,
-        group.length * 10,
+        group.length * (full ? cost.fullThread : cost.thread),
+        full,
       );
       const sep = /boundary="?([^";\s]+)/i.exec(
         res.headers.get('content-type') ?? '',
@@ -412,16 +429,20 @@ export class Gmail implements MailProvider {
       const parts = (await res.text()).split('--' + sep).slice(1, -1);
       if (parts.length !== group.length)
         throw new Fault(502, 'Incomplete Gmail batch');
+      const again: string[] = [];
       for (const [i, p] of parts.entries()) {
         const status = Number(/HTTP\/1\.1 (\d{3})/.exec(p)?.[1]);
         if (status === 404) continue;
+        // Keep what did arrive and ask again only for the parts that were throttled.
+        if (
+          status === 429 ||
+          (status === 403 && /rateLimitExceeded/i.test(p))
+        ) {
+          again.push(group[i]!);
+          continue;
+        }
         if (status !== 200)
-          throw new Fault(
-            status === 403 && /rateLimitExceeded/i.test(p)
-              ? 429
-              : status || 502,
-            'Google batch part failed',
-          );
+          throw new Fault(status || 502, 'Google batch part failed');
         const data = JSON.parse(p.slice(p.indexOf('{')).trim()) as {
           id: string;
           messages: GmailMessage[];
@@ -429,6 +450,11 @@ export class Gmail implements MailProvider {
         if (data.id !== group[i])
           throw new Fault(502, 'Unexpected batch thread');
         result.set(data.id, await this.messages(data, full));
+      }
+      if (again.length) {
+        if (++limited > 3) throw new Fault(429, 'Google rate limit reached');
+        queue.unshift(...again);
+        await delay(1000 * 2 ** (limited - 1) + Math.random() * 1000);
       }
     }
     return result;
@@ -483,7 +509,7 @@ export class Gmail implements MailProvider {
     if (!res.body) throw new Fault(502, 'Empty attachment response');
     await pipeline(
       Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]),
-      parser.parser({ packStrings: false }),
+      parser({ packStrings: false }),
       async function* (tokens) {
         let key = '',
           carry = '',

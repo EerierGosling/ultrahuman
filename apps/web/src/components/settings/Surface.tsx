@@ -1,3 +1,4 @@
+import { McpSettings } from './Mcp'
 import { useEffect, useRef, useState } from 'react'
 import type { Account } from '@ultrahuman/core'
 import { AccountContext, useAccounts, useMailbox } from '../../data/hooks'
@@ -245,17 +246,7 @@ function Misc({
         </label>
       )
     case 'mcp':
-      return (
-        <>
-          <p>
-            Drive Superhuman Mail from Claude, ChatGPT, or any AI tool. Then,
-            you can build powerful workflows for email and calendar.
-          </p>
-          <h2>Connect with one-click</h2>
-          <div className="Settings-listrow">Claude　 ChatGPT</div>
-          <p>Not available in Ultrahuman</p>
-        </>
-      )
+      return <McpSettings />
     case 'get-me-to-zero':
       return (
         <>

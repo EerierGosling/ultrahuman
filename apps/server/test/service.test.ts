@@ -422,6 +422,38 @@ it('round trips MIME threading, Bcc and inline attachment bytes', async () => {
   expect(mail.attachments[0]?.cid).toBe('pic1');
   expect(mail.attachments[0]?.content.toString()).toBe('image bytes');
 });
+it('asks again only for the Gmail batch parts that were throttled', async () => {
+  const server = new Gmail(account, async () => 'mock', dir),
+    asked: string[][] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init: RequestInit) => {
+      const ids = [...String(init.body).matchAll(/threads\/(\w+)\?/g)].map((m) => m[1]!);
+      const single = /threads\/(\w+)\?/.exec(_url)?.[1];
+      asked.push(single ? [single] : ids);
+      if (single) return Response.json({ id: single, messages: [{ id: single, threadId: single, internalDate: '5' }] });
+      return new Response(
+        ids
+          .map(
+            (id) =>
+              '--t\r\nContent-Type: application/http\r\n\r\n' +
+              (id === 'y'
+                ? 'HTTP/1.1 403 Forbidden\r\n\r\n{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}'
+                : 'HTTP/1.1 200 OK\r\n\r\n' + JSON.stringify({ id, messages: [{ id, threadId: id, internalDate: '5' }] })) +
+              '\r\n',
+          )
+          .join('') + '--t--',
+        { headers: { 'content-type': 'multipart/mixed; boundary=t' } },
+      );
+    }),
+  );
+  try {
+    expect([...(await server.threads(['x', 'y', 'z'])).keys()].sort()).toEqual(['x', 'y', 'z']);
+    expect(asked).toEqual([['x', 'y', 'z'], ['y']]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 it('uses Gmail multipart metadata reads and streams base64url attachment chunks', async () => {
   const server = new Gmail(account, async () => 'mock', dir),
     payload = Buffer.from([1, 2, 3, 4, 5, 6, 255, 255]);
@@ -1144,7 +1176,7 @@ it('keeps versioned preferences and facade keys consistent through dialog and ty
   });
   const signatureUrl =
     '/api/test/signatures/' + encodeURIComponent(account.email);
-  const value = { html: '', includeOnReplies: false, includeSentVia: true };
+  const value = { html: '', includeOnReplies: false };
   expect(
     (
       await svc.app.inject({ method: 'PUT', url: signatureUrl, payload: value })

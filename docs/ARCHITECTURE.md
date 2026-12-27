@@ -25,13 +25,13 @@ Superhuman itself is an Electron shell that loads a React web app; the web app k
 
 ## Key decisions
 - **Server as a separate Node process**, not inside Electron's main: native SQLite without Electron ABI rebuilds, headless use (cron, scripts), and a stable local API for custom tooling.
-- **Gmail-shaped domain model** (`packages/core`): labels, threads, messages, history ids. Outlook (`outlook.ts`, Microsoft Graph) and Migadu (`imap.ts`, IMAP/SMTP) normalize into it.
+- **Gmail-shaped domain model** (`packages/core`): labels, threads, messages, history ids. Outlook (`outlook.ts`, Microsoft Graph) and other providers (`imap.ts`, IMAP/SMTP) normalize into it.
 - **Optimistic modifiers** exactly like Superhuman: UI applies instantly, server persists & replays, WS confirms or reverts.
 - **Fidelity from source**: visuals and behaviors come from `docs/spec/*` (reverse-engineered from the real bundles), `docs/spec/tokens.css` reproduces the real `--origin-*` design tokens; fonts are loaded locally from `packages/ui/fonts` (personal use).
 - **Virtual lists** (`ListId` in core): inbox, splits, important/other, starred, snoozed, reminders, done, drafts, sent, scheduled, spam, trash, label:*, search:*.
 
 ## API sketch (apps/server)
-- `GET  /api/accounts`, `POST /api/accounts/google/start` or `/microsoft/start` → OAuth URL, loopback callback; `POST /api/accounts/migadu` → password sign-in
+- `GET  /api/accounts`, `POST /api/accounts/google/start` or `/microsoft/start` → OAuth URL, loopback callback; `POST /api/accounts/imap` → password sign-in
 - `GET  /api/:account/lists/:listId?cursor=` → ListPage
 - `GET  /api/:account/threads/:id` → Thread with messages (bodies sanitized client-side via mail-render)
 - `GET  /api/:account/attachments/:messageId/:attachmentId`

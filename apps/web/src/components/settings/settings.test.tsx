@@ -20,7 +20,7 @@ import { SettingsStore, settings } from './store'
 import { Signature } from './Accounts'
 import { Snippets, Splits, validateSplit } from './Catalog'
 import { AuthButtons } from '../onboarding/Login'
-import { FirstRunGate } from '../onboarding/Onboarding'
+import { FirstRunGate, TutorialOverlayBar } from '../onboarding/Onboarding'
 const account: Account = {
   id: 'a',
   provider: 'gmail',
@@ -262,33 +262,95 @@ describe('account connection', () => {
     await waitFor(() => expect(openExternal).toHaveBeenCalledWith(url))
     expect(pending).toHaveBeenCalledWith('microsoft')
   })
-  it('connects Migadu with a password and keeps the form after a rejection', async () => {
-    const added = { ...account, id: 'm', email: 'me@migadu.example', provider: 'imap' as const },
+  it('connects a mailbox with a password and keeps the form after a rejection', async () => {
+    const added = { ...account, id: 'm', email: 'me@mail.example', provider: 'imap' as const },
       done = vi.fn(),
       bodies: unknown[] = []
     let accept = false
     const rt = runtime((p, m, body) => {
       if (p === '/api/accounts') return accept ? [account, added] : [account]
-      expect([m, p]).toEqual(['POST', '/api/accounts/migadu'])
+      if (p === '/api/accounts/imap/servers')
+        return {
+          imap: { host: 'imap.mail.example', port: 993, security: 'tls' },
+          smtp: { host: 'smtp.mail.example', port: 587, security: 'starttls' },
+        }
+      expect([m, p]).toEqual(['POST', '/api/accounts/imap'])
       bodies.push(body)
       return accept
         ? added
-        : Response.json({ error: 'Migadu did not accept this address and password' }, { status: 401 })
+        : Response.json({ error: 'Password refused' }, { status: 401 })
     })
     provider(rt, <AuthButtons onConnected={done} />)
-    fireEvent.click(screen.getByText('Sign in with Migadu'))
+    fireEvent.click(screen.getByText('Sign in with IMAP'))
     fireEvent.change(screen.getByLabelText('Email address'), { target: { value: added.email } })
-    fireEvent.change(screen.getByLabelText('Mailbox password'), { target: { value: 'secret' } })
+    fireEvent.blur(screen.getByLabelText('Email address'))
+    await waitFor(() =>
+      expect((screen.getByLabelText('Incoming (IMAP) server') as HTMLInputElement).value).toBe('imap.mail.example'),
+    )
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret' } })
     fireEvent.click(screen.getByText('Connect'))
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'Migadu did not accept this address and password',
+      'Password refused',
     )
-    expect((screen.getByLabelText('Mailbox password') as HTMLInputElement).value).toBe('secret')
+    expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('secret')
     accept = true
     fireEvent.click(screen.getByText('Connect'))
     await waitFor(() => expect(done).toHaveBeenCalledWith(added))
-    expect(bodies).toEqual(Array(2).fill({ email: added.email, password: 'secret' }))
+    expect(bodies).toEqual(
+      Array(2).fill({
+        email: added.email,
+        password: 'secret',
+        imap: { host: 'imap.mail.example', port: 993, security: 'tls' },
+        smtp: { host: 'smtp.mail.example', port: 587, security: 'starttls' },
+      }),
+    )
   })
+})
+it('offers to connect without sending when the outgoing server is unreachable', async () => {
+  const bodies: { smtp?: unknown }[] = []
+  const rt = runtime((p, _m, body) => {
+    if (p !== '/api/accounts/imap') return []
+    bodies.push(body as { smtp?: unknown })
+    return Response.json({ code: 'smtp_unreachable', error: 'x' }, { status: 503 })
+  })
+  provider(rt, <AuthButtons onConnected={vi.fn()} />)
+  fireEvent.click(screen.getByText('Sign in with IMAP'))
+  for (const [label, value] of [
+    ['Email address', 'me@mail.example'],
+    ['Password', 'secret'],
+    ['Incoming (IMAP) server', 'imap.mail.example'],
+    ['Outgoing (SMTP) server', 'smtp.mail.example'],
+  ] as const)
+    fireEvent.change(screen.getByLabelText(label), { target: { value } })
+  fireEvent.click(screen.getByText('Connect'))
+  fireEvent.click(await screen.findByText('Connect without sending'))
+  await waitFor(() => expect(bodies).toHaveLength(2))
+  expect(bodies[0]!.smtp).toBeTruthy()
+  expect(bodies[1]!.smtp).toBeUndefined()
+})
+it('advances the tutorial only on the key it asks for', () => {
+  const next = vi.fn()
+  // Step 2 asks for E, step 12 for ⌘ enter.
+  const view = render(<TutorialOverlayBar index={2} next={next} />)
+  const shown = screen.getByText('e')
+  fireEvent.click(shown)
+  for (const init of [
+    { key: ' ' },
+    { key: 'Enter' },
+    { key: 'e', metaKey: true },
+    { key: 'E', shiftKey: true },
+    { key: 'e', repeat: true },
+  ])
+    fireEvent.keyDown(shown, init)
+  expect(next).not.toHaveBeenCalled()
+  expect(shown.className).toContain('error')
+  fireEvent.keyDown(shown, { key: 'e' })
+  expect(next).toHaveBeenCalledTimes(1)
+  view.rerender(<TutorialOverlayBar index={12} next={next} />)
+  fireEvent.keyDown(window, { key: 'Enter' })
+  expect(next).toHaveBeenCalledTimes(1)
+  fireEvent.keyDown(window, { key: 'Enter', metaKey: true })
+  expect(next).toHaveBeenCalledTimes(2)
 })
 it('ignores an OAuth start response after cancellation', async () => {
   let release!: (r: Response) => void

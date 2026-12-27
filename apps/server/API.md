@@ -5,10 +5,13 @@ The HTTP base is `http://127.0.0.1:7777`. All account path parameters are local 
 | Method | Path | Input | Success response |
 | --- | --- | --- | --- |
 | GET | `/api/health` | — | `{ok:true}` |
+| GET | `/api/mcp` | — | `{url}`: public MCP address, or null when it is not hosted |
+| POST | `/mcp` | MCP JSON-RPC (streamable HTTP, stateless) | Tool list and results. See `src/mcp.ts` |
 | GET | `/api/accounts` | — | `Account[]` |
 | POST | `/api/accounts/google/start` | Empty body | `{url:string,attemptId:string}`. Open in the system browser. State expires after ten minutes. |
 | POST | `/api/accounts/microsoft/start` | Empty body | Same as Google. 503 without `MICROSOFT_CLIENT_ID` |
-| POST | `/api/accounts/migadu` | `{email,password,name?}` | The connected `Account`, after IMAP and SMTP both accept the sign-in |
+| GET | `/api/accounts/imap/servers` | Query `email` | `{imap?,smtp?}`: servers the domain publishes in DNS, each `{host,port,security}` |
+| POST | `/api/accounts/imap` | `{email,password,name?,username?,imap:{host,port,security},smtp?:{host,port,security,username?,password?}}` | The connected `Account`, after every given server accepts the sign-in. `security` is `tls` or `starttls` |
 | GET | `/oauth2/callback` | Query `code`, `state` from Google or Microsoft | Plain-text confirmation |
 | GET | `/api/:account/lists/:listId` | Optional `limit` (1–200, default 50) and `cursor` | `ListPage & {unreadCount:number}` |
 | GET | `/api/:account/threads/:id` | Thread ID | `Thread` including ordered `messages`. An offline open can return cached metadata when bodies have never been downloaded. |
@@ -55,7 +58,7 @@ The HTTP base is `http://127.0.0.1:7777`. All account path parameters are local 
 | GET | `/api/:account/aliases` | — | Provider-confirmed `Alias[]` |
 | PATCH | `/api/:account/aliases/:email` | Optional `isDefault:true`, `name`, `replyTo` | Confirmed alias from Gmail |
 | GET | `/api/:account/signatures/:email` | Account address or confirmed alias | `SignatureSettings` |
-| PUT | `/api/:account/signatures/:email` | `{html,includeOnReplies,includeSentVia}` | Saved settings. Empty HTML clears the signature |
+| PUT | `/api/:account/signatures/:email` | `{html,includeOnReplies}` | Saved settings. Empty HTML clears the signature |
 | PUT | `/api/:account/splits/order` | `{ids:string[]}` with the full split inventory | Ordered splits |
 | PATCH | `/api/:account/splits/:id` | Optional `enabled`, `alsoShowInImportantOther` | Updated split and recomputed memberships |
 | DELETE | `/api/:account/splits/:id` | — | 204, removes split membership |

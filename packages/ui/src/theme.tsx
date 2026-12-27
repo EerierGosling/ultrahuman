@@ -48,16 +48,61 @@ export function readThemeSetting(
   return 'light'
 }
 /** Share the host's registered font faces with a same-origin reading or editing frame. */
+const emailFamily = (family: string) =>
+  family.includes(' Email') || family.includes('emoji')
+const faceCopies = new WeakMap<Document, FontFace[]>()
+function emailFaceCopies(doc: Document) {
+  const known = faceCopies.get(doc)
+  if (known) return known
+  const faces: FontFace[] = []
+  const collect = (rules: CSSRuleList, base: string) => {
+    for (const rule of Array.from(rules)) {
+      if (rule instanceof CSSFontFaceRule) {
+        const get = (name: string) => rule.style.getPropertyValue(name).trim()
+        const family = get('font-family').replace(/^["']|["']$/g, '')
+        if (!emailFamily(family)) continue
+        const source = get('src').replace(
+          /url\((["']?)(.*?)\1\)/g,
+          (_, _quote, url: string) => `url("${new URL(url, base).href}")`,
+        )
+        faces.push(
+          new FontFace(family, source, {
+            style: get('font-style') || 'normal',
+            weight: get('font-weight') || 'normal',
+            unicodeRange: get('unicode-range') || 'U+0-10FFFF',
+          }),
+        )
+      } else if ('cssRules' in rule)
+        collect((rule as CSSGroupingRule).cssRules, base)
+    }
+  }
+  for (const sheet of Array.from(doc.styleSheets))
+    try {
+      collect(sheet.cssRules, sheet.href ?? doc.baseURI)
+    } catch {
+      continue // A cross-origin stylesheet cannot be read.
+    }
+  faceCopies.set(doc, faces)
+  return faces
+}
 export function syncEmailFonts(frame: HTMLIFrameElement) {
   const content = frame.contentDocument
   if (!content?.body) return
   // FontFace objects retain their trusted host stylesheet as the resource owner.
   // The reader can keep its default-src 'none' policy for sender content.
-  frame.ownerDocument.fonts?.forEach((face) => {
-    if (face.family.includes(' Email') || face.family.includes('emoji')) {
-      content.fonts?.add(face)
+  try {
+    for (const face of Array.from(frame.ownerDocument.fonts ?? []))
+      if (emailFamily(face.family)) content.fonts?.add(face)
+  } catch {
+    // Firefox and Safari refuse faces that belong to a stylesheet, so share copies.
+    // Fonts are cosmetic: a failure here must never stop the message from rendering.
+    try {
+      for (const face of emailFaceCopies(frame.ownerDocument))
+        content.fonts.add(face)
+    } catch {
+      // The message falls back to system fonts.
     }
-  })
+  }
   content.body.style.fontFamily = getComputedStyle(frame).getPropertyValue(
     '--uh-email-font-family',
   )

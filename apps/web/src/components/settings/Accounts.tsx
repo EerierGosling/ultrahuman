@@ -182,7 +182,6 @@ export function Signature({ account }: { account: Account }) {
         account.aliases.find((a) => a.isDefault)?.email ??
         account.email,
     )
-  const [confirm, setConfirm] = useState(false)
   const editor = useRef<HTMLDivElement>(null),
     saved =
       p.signatures[alias] ??
@@ -194,32 +193,7 @@ export function Signature({ account }: { account: Account }) {
       editor.current.innerText !== saved
     )
       editor.current.textContent = saved
-  }, [alias, saved, confirm])
-  if (confirm)
-    return (
-      <section>
-        <h2>Are you sure?</h2>
-        <p>
-          You get a free month of Superhuman Mail for everyone who joins through
-          your signature!
-        </p>
-        <p>
-          Do you still want to remove "Sent via Superhuman" from your signature?
-        </p>
-        <Actions>
-          <button onClick={() => setConfirm(false)}>Go Back</button>
-          <button
-            className="isPrimary"
-            onClick={() => {
-              settings.setFlag(account.id, 'sentVia', false)
-              setConfirm(false)
-            }}
-          >
-            I'm Sure
-          </button>
-        </Actions>
-      </section>
-    )
+  }, [alias, saved])
   return (
     <div className="Signature-panel">
       <label>
@@ -261,13 +235,6 @@ export function Signature({ account }: { account: Account }) {
           onChange={(v) => settings.setFlag(account.id, 'signatureReplies', v)}
         />
       )}
-      <Toggle
-        label={'Include "Sent via Superhuman"'}
-        checked={p.flags.sentVia ?? true}
-        onChange={(v) =>
-          v ? settings.setFlag(account.id, 'sentVia', true) : setConfirm(true)
-        }
-      />
     </div>
   )
 }

@@ -33,7 +33,6 @@ const emptyPolicy: ArchivePolicy = {
 const signature = z.strictObject({
   html: z.string().max(65536),
   includeOnReplies: z.boolean(),
-  includeSentVia: z.boolean(),
 });
 const date = z.iso.date();
 const vacation = z
@@ -308,7 +307,6 @@ export function registerSettings(
             ? (account(a).signatureHtml ?? '')
             : '',
         includeOnReplies: true,
-        includeSentVia: false,
       }
     );
   });

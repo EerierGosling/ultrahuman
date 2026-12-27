@@ -5,7 +5,11 @@ import type { Account } from './types.js';
 import { Fault } from './types.js';
 import type { Store } from './store.js';
 import { googleEndpoints, microsoftEndpoints } from './endpoints.js';
-import { verifyMailbox, type MailCredentials } from './imap.js';
+import {
+  upgradeCredentials,
+  verifyMailbox,
+  type MailCredentials,
+} from './imap.js';
 const googleScopes = [
   'https://mail.google.com/',
   ...[
@@ -245,9 +249,12 @@ export class Auth {
       },
     );
   }
-  /** Password accounts are checked against both mail servers before anything is stored. */
-  async connectMigadu(email: string, password: string, name?: string) {
-    const credentials = { username: email, password };
+  /** Password accounts are checked against every configured mail server before anything is stored. */
+  async connectMailbox(
+    email: string,
+    credentials: MailCredentials,
+    name?: string,
+  ) {
     await verifyMailbox(credentials);
     return this.register('imap', { email, name }, async () => credentials);
   }
@@ -286,7 +293,9 @@ export class Auth {
     return registration;
   }
   async password(id: string) {
-    return JSON.parse(await readFile(this.path(id), 'utf8')) as MailCredentials;
+    return upgradeCredentials(
+      JSON.parse(await readFile(this.path(id), 'utf8')) as MailCredentials,
+    );
   }
   token(id: string, force = false) {
     const active = this.refreshing.get(id);

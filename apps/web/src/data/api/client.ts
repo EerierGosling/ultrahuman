@@ -26,9 +26,10 @@ export class Client {
     method: string,
     signal?: AbortSignal,
     body?: unknown,
+    timeout = this.timeout,
   ): Promise<T> {
     for (let attempt = 0; ; attempt++) {
-      const timed = AbortSignal.timeout(this.timeout)
+      const timed = AbortSignal.timeout(timeout)
       try {
         const response = await this.fetcher(new URL(path, this.base), {
           method,
@@ -159,8 +160,8 @@ export class Client {
     if (!final) throw new Error('Search stream interrupted')
     return final
   }
-  post<T>(path: string, body: unknown) {
-    return this.request<T>(path, 'POST', undefined, body)
+  post<T>(path: string, body: unknown, timeout?: number) {
+    return this.request<T>(path, 'POST', undefined, body, timeout)
   }
   invalidate(path: string) {
     // Existing readers finish independently. A subsequent read starts fresh.

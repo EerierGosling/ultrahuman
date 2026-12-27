@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import Fastify, { LogController } from 'fastify';
+import fastifyStatic from '@fastify/static';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createReadStream, mkdirSync } from 'node:fs';
 import { createWriteStream } from 'node:fs';
@@ -7,6 +8,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import type { IncomingHttpHeaders } from 'node:http';
 import { join } from 'node:path';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { ZodError, z } from 'zod';
@@ -17,7 +19,7 @@ import { registerSettings } from './settings.js';
 import { Auth } from './auth.js';
 import { cachePath, Gmail } from './gmail.js';
 import { Outlook } from './outlook.js';
-import { Imap } from './imap.js';
+import { discoverServers, Imap } from './imap.js';
 import {
   Fault,
   type ListId,
@@ -32,12 +34,15 @@ import {
   type ServerEvent,
 } from './types.js';
 import * as schema from './validation.js';
+import type { Remote } from './remote.js';
+import { registerMcp } from './mcp.js';
 
 export function service(
   dir: string,
   port: number,
   factory?: ProviderFactory,
   poll = 30000,
+  remote?: Remote,
 ) {
   const cache = join(dir, 'attachments');
   mkdirSync(cache, { recursive: true, mode: 0o700 });
@@ -52,7 +57,7 @@ export function service(
   const store = new Store(join(dir, 'mail.sqlite')),
     auth = new Auth(
       dir,
-      'http://127.0.0.1:' + port + '/oauth2/callback',
+      (remote?.origin ?? 'http://127.0.0.1:' + port) + '/oauth2/callback',
       store,
     );
   // JSON bodies stay small; only the binary upload route accepts the attachment limit.
@@ -65,6 +70,7 @@ export function service(
       redact: [
         'req.headers.authorization',
         'req.headers.cookie',
+        'req.headers["cf-access-jwt-assertion"]',
         'access_token',
         'refresh_token',
         'code',
@@ -108,19 +114,55 @@ export function service(
         'http://127.0.0.1:5173',
         'http://127.0.0.1:' + port,
       ].includes(origin));
+  /** Rejects disallowed requests. Public ones resolve to their Access expiry. */
+  const authorize = async (headers: IncomingHttpHeaders, url = '') => {
+    const mcp = !!remote?.mcp && headers.host === remote.mcp.host;
+    const site = mcp ? remote!.mcp : remote;
+    if (site && headers.host === site.host) {
+      // AI clients call from their servers. A browser page has no business on the MCP host.
+      if (headers.origin && (mcp || headers.origin !== site.origin))
+        throw new Fault(403, 'Origin not allowed');
+      const token = headers['cf-access-jwt-assertion'];
+      try {
+        const expires = await site.verify(
+          typeof token === 'string' ? token : undefined,
+        );
+        if (!mcp || url.split('?')[0] === '/mcp') return expires;
+      } catch {
+        throw new Fault(403, 'Access sign-in required');
+      }
+      throw new Fault(404, 'Not found');
+    }
+    if (!allowed(headers.host, headers.origin))
+      throw new Fault(403, 'Loopback requests only');
+    return undefined;
+  };
   app.server.on('upgrade', (req, socket, head) => {
-    if (
-      req.url !== '/events' ||
-      !allowed(req.headers.host, req.headers.origin)
-    ) {
+    socket.on('error', () => socket.destroy());
+    if (req.url !== '/events') {
       socket.destroy();
       return;
     }
-    ws.handleUpgrade(req, socket, head, (c) => ws.emit('connection', c, req));
+    void authorize(req.headers, req.url).then(
+      (expires) => {
+        if (socket.destroyed) return;
+        ws.handleUpgrade(req, socket, head, (c) => {
+          // An open socket must not outlive the Access session that allowed it.
+          if (expires !== undefined) {
+            const timer = setTimeout(
+              () => c.terminate(),
+              Math.min(expires - Date.now(), 2 ** 31 - 1),
+            );
+            c.on('close', () => clearTimeout(timer));
+          }
+          ws.emit('connection', c, req);
+        });
+      },
+      () => socket.destroy(),
+    );
   });
   app.addHook('onRequest', async (req, res) => {
-    if (!allowed(req.headers.host, req.headers.origin))
-      throw new Fault(403, 'Loopback requests only');
+    await authorize(req.headers, req.url);
     if (req.headers.origin)
       res
         .header('Access-Control-Allow-Origin', req.headers.origin)
@@ -189,15 +231,16 @@ export function service(
   app.post('/api/accounts/microsoft/start', async () =>
     auth.start('microsoft'),
   );
-  app.post('/api/accounts/migadu', async (req) => {
-    const { email, password, name } = z
-      .strictObject({
-        email: z.email().max(320),
-        password: z.string().min(1).max(1024),
-        name: z.string().trim().max(1024).optional(),
-      })
-      .parse(req.body);
-    const a = await auth.connectMigadu(email, password, name);
+  app.get('/api/accounts/imap/servers', async (req) =>
+    discoverServers(z.object({ email: z.email().max(320) }).parse(req.query).email),
+  );
+  app.post('/api/accounts/imap', async (req) => {
+    const { email, name, username, ...rest } = schema.mailbox.parse(req.body);
+    const a = await auth.connectMailbox(
+      email,
+      { ...rest, username: username || email },
+      name,
+    );
     // A reconnect may carry a new password; drop the session opened with the old one.
     await engine.reset(a.id);
     emit({ type: 'accounts.changed', accountId: a.id });
@@ -241,6 +284,10 @@ export function service(
   });
   registerCalendar(app, store, auth, emit);
   registerSettings(app, store, engine, auth, emit);
+  registerMcp(app, store, {
+    mcp: remote?.mcp && remote.mcp.origin + '/mcp',
+    web: remote?.origin ?? 'http://127.0.0.1:' + port,
+  });
   for (const provider of ['google', 'microsoft']) {
     const path = '/api/accounts/' + provider + '/attempts/:id';
     app.get<Route>(path, async (req) => auth.attempt(req.params.id));
@@ -553,6 +600,25 @@ export function service(
     engine.wake(req.params.account);
     return { ok: true };
   });
+  if (remote?.webDir) {
+    app.register(fastifyStatic, { root: remote.webDir, cacheControl: false });
+    // onRequest set no-store, which is right for everything but hashed assets.
+    app.addHook('onSend', async (req, res) => {
+      if (res.statusCode === 200 && req.url.startsWith('/assets/'))
+        res.header('Cache-Control', 'private, max-age=31536000, immutable');
+      else if (!res.hasHeader('Content-Security-Policy'))
+        res.header('Content-Security-Policy', "frame-ancestors 'none'");
+    });
+    app.setNotFoundHandler((req, res) => {
+      const page =
+        req.method === 'GET' &&
+        !/^\/(api|assets|events|oauth2)(\/|\?|$)/.test(req.url) &&
+        req.headers.accept?.includes('text/html');
+      return page
+        ? res.sendFile('index.html')
+        : res.code(404).send({ error: 'Not found' });
+    });
+  }
   app.addHook('preClose', async () => {
     for (const c of ws.clients) c.terminate();
     ws.close();

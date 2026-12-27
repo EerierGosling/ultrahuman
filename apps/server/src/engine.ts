@@ -886,7 +886,15 @@ export class Engine {
           }
         }
       })()
-        .catch(() => {
+        .catch((e: unknown) => {
+          // Provider errors carry a status and a fixed sentence, never mail content.
+          console.error(
+            JSON.stringify({
+              msg: 'Sync failed',
+              status: e instanceof Fault ? e.statusCode : undefined,
+              error: e instanceof Fault ? e.message : (e as Error)?.name,
+            }),
+          );
           const failures = (this.failures.get(a) ?? 0) + 1;
           this.failures.set(a, failures);
           this.due.set(

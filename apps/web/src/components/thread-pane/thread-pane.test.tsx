@@ -180,6 +180,28 @@ describe('reader interactions', () => {
     expect(sync).toHaveBeenCalledTimes(3)
     expect(sync).toHaveBeenLastCalledWith(frame)
   })
+  it('still sizes the message when the browser refuses to share fonts', () => {
+    const refuse = vi.fn(() => {
+      throw new DOMException('from an @font-face rule', 'InvalidModificationError')
+    })
+    const faces = [{ family: 'SuperMailSans Email' }]
+    Object.defineProperty(document, 'fonts', { configurable: true, value: faces })
+    try {
+      const { container } = render(
+        <EmailFrame html="Hi,<br>second line" files={[]} blocked dark={false}
+          title="Message" onFocus={vi.fn()} onPreview={vi.fn()} onLinkHover={vi.fn()} />,
+      )
+      const frame = container.querySelector('iframe')!
+      const content = frame.contentDocument!
+      Object.defineProperty(content, 'fonts', { value: { add: refuse } })
+      vi.spyOn(content.body, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 216))
+      fireEvent.load(frame)
+      expect(refuse).toHaveBeenCalled()
+      expect(frame.style.height).toBe('216px')
+    } finally {
+      Reflect.deleteProperty(document, 'fonts')
+    }
+  })
   it('refits a wide message for column, content-height and image changes', () => {
     const callbacks = new Map<Element, () => void>()
     vi.spyOn(globalThis, 'ResizeObserver').mockImplementation((callback) => {

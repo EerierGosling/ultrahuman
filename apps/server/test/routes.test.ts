@@ -79,6 +79,7 @@ it('matches every renderer URL builder and documented HTTP verb to the live rout
     // Server contracts awaiting renderer endpoint builders.
     paths.add('/api/account/drafts/share');
     paths.add('/api/account/drafts/unshare');
+    paths.add('/mcp');
     expect(paths).toEqual(documented);
   } finally {
     await svc.app.close();

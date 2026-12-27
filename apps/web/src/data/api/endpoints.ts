@@ -5,7 +5,10 @@ export const endpoints = {
   health: '/api/health',
   oauthStart: '/api/accounts/google/start',
   microsoftStart: '/api/accounts/microsoft/start',
-  migadu: '/api/accounts/migadu',
+  imap: '/api/accounts/imap',
+  mcp: '/api/mcp',
+  imapServers: (email: string) =>
+    '/api/accounts/imap/servers?email=' + encodeURIComponent(email),
   oauthCallback: '/oauth2/callback',
   accounts: '/api/accounts',
   events: '/events',

@@ -269,7 +269,7 @@ export interface ArchivePolicy {
   digest:boolean; enabled:Record<string,boolean>; actions:Record<string,'inbox'|'archive'>; labels:string[]; always:string[];never:string[];
 }
 export interface VacationSettings {enabled:boolean; firstDay:string|null;lastDay:string|null;subject:string;messageText:string;contactsOnly:boolean;domainOnly:boolean}
-export interface SignatureSettings {html:string;includeOnReplies:boolean;includeSentVia:boolean}
+export interface SignatureSettings {html:string;includeOnReplies:boolean}
 export interface SettingsDocument {revision:number;settings:AccountPreferences}
 export interface AuthorizationAttempt {status:'waiting'|'connected'|'error'|'expired';accountId?:string;code?:string;message?:string}
 export interface AccountPreferences {

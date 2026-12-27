@@ -3,6 +3,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { service } from './app.js';
+import { remoteFromEnv } from './remote.js';
 process.umask(0o077);
 for (const url of ['../.env', '../../../.env']) {
   const path = fileURLToPath(new URL(url, import.meta.url));
@@ -22,7 +23,13 @@ const dir = resolve(
   process.env.ULTRAHUMAN_DATA_DIR ?? join(homedir(), '.ultrahuman'),
 );
 mkdirSync(dir, { recursive: true, mode: 0o700 });
-const { app, engine } = service(dir, port, undefined, poll);
+const { app, engine } = service(
+  dir,
+  port,
+  undefined,
+  poll,
+  remoteFromEnv(process.env),
+);
 await app.listen({ host: '127.0.0.1', port });
 engine.start();
 for (const sig of ['SIGINT', 'SIGTERM'])

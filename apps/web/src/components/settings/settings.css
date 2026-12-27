@@ -55,6 +55,56 @@
   p {
     margin: 8px 0 16px;
   }
+  /* A popup is itself the scope root, which only a :scope selector can match. */
+  :scope.Dialog {
+    padding: 28px 32px;
+  }
+  .Dialog-header {
+    top: 0;
+    padding-right: 40px;
+  }
+  .Dialog-header-tag-container {
+    margin-bottom: 12px;
+  }
+  .Dialog-content > :last-child,
+  .Dialog-content > p:has(+ p:empty:last-child) {
+    margin-bottom: 0;
+  }
+  .Dialog-content > p:empty {
+    margin: 0;
+  }
+  .Dialog-content > .Footer-row:last-child {
+    padding-bottom: 0;
+  }
+  /* The close button carries a large invisible hit area, which the hover fill made visible. */
+  :scope.Dialog .Dialog-content .Dialog-close {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    top: 24px;
+    right: 24px;
+    margin: 0;
+    padding: 0;
+  }
+  :scope.Dialog .Dialog-content .Dialog-close .Close-clickable {
+    margin: 0;
+    padding: 0;
+  }
+  :scope.Dialog .origin-switch {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+  }
+  :scope.Dialog .origin-switch-indicator {
+    display: flex;
+    align-items: center;
+  }
+  :scope.Dialog .origin-switch-indicator svg {
+    flex: none;
+  }
   .Footer-settings-menu {
     position: absolute;
     inset: 0 0 72px;
@@ -195,7 +245,7 @@
     background: var(--origin-color-button-primary-fill-default);
     color: var(--origin-color-button-primary-content-default);
   }
-  label:not(.ThemePicker-Label) {
+  label:not(.ThemePicker-Label, .origin-switch) {
     display: block;
     margin: 12px 0 6px;
   }
@@ -355,17 +405,35 @@
     align-items: center;
     gap: 16px;
   }
-  .MigaduForm:not([hidden]) {
+  .MailboxForm:not([hidden]) {
     display: flex;
     flex-direction: column;
     gap: 12px;
     margin: 16px 0;
     text-align: left;
   }
-  .MigaduForm input {
+  .MailboxForm input,
+  .MailboxForm select {
     display: block;
     width: 100%;
-    margin-top: 4px;
+    box-sizing: border-box;
+    margin: 4px 0 0;
+    /* The login page sets white text over its photo; fields have their own background. */
+    color: var(--origin-color-text-base-default);
+  }
+  .MailboxForm label,
+  .MailboxForm p {
+    margin: 0;
+  }
+  .MailboxForm-server {
+    display: grid;
+    grid-template-columns: 1fr 68px 104px;
+    gap: 8px;
+    align-items: end;
+  }
+  .MailboxForm details label {
+    display: block;
+    margin-top: 12px;
   }
   .AddAccountOverlay-accountList {
     margin-bottom: 24px;
@@ -405,7 +473,7 @@
     gap: 4px;
     flex-wrap: wrap;
   }
-  .SplitInboxTemplateLibrary-dialog {
+  :scope.SplitInboxTemplateLibrary-dialog {
     width: min(1080px, calc(100% - 96px));
     padding: 32px;
   }
@@ -449,7 +517,7 @@
   .SplitInboxTemplatePreview i + i {
     width: 56%;
   }
-  .Dialog-personalization {
+  :scope.Dialog-personalization {
     width: min(758px, 95vw);
     min-height: 440px;
   }
@@ -511,6 +579,22 @@
   .LogIn-brand {
     font-size: 21px;
     line-height: 32px;
+  }
+  /* The mailbox form is taller than a short window, and needs contrast against the photo. */
+  .LogIn-Wrapper:has(.MailboxForm) {
+    overflow-y: auto;
+  }
+  .LogIn:has(.MailboxForm) {
+    height: auto;
+    min-height: 100%;
+    padding: 32px 0;
+    box-sizing: border-box;
+  }
+  .LogIn .MailboxForm {
+    padding: 16px;
+    border-radius: 12px;
+    background: #000a;
+    color: white;
   }
   .LogIn-prompt {
     font:
@@ -629,6 +713,9 @@
   }
   .TutorialOverlayBar-keystroke {
     border: 1px solid currentColor;
+    border-radius: var(--origin-radius-button-small, 6px);
+    padding: 4px 8px;
+    white-space: nowrap;
   }
   .TutorialOverlayBar-keystroke.error {
     color: var(--origin-color-text-critical-default);
@@ -662,19 +749,19 @@
   .Checklist-more {
     float: right;
   }
-  .Dialog-mobile-download {
+  :scope.Dialog-mobile-download {
     width: min(728px, 94vw);
     padding: 0;
   }
-  .Dialog-mobile-download .Dialog-header {
+  :scope.Dialog-mobile-download .Dialog-header-tag-container {
+    margin: 0;
+  }
+  :scope.Dialog-mobile-download .Dialog-header {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
-  }
-  .Dialog-mobile-download .Dialog-close {
-    z-index: 1;
   }
   .MobileDownloadDialog {
     display: flex;
@@ -892,4 +979,22 @@ body:is(.Theme-carbon:not(.Theme-dark), .Theme-snow:not(.Theme-light))
 }
 .uh-settings .Dialog-shortcuts kbd + kbd {
   margin-left: 4px;
+}
+/* The key cap's own padding assumes a 12px line; settings text is taller and pushed labels out of the box. */
+.uh-settings .Key,
+.AddAccountOverlay .Key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  max-height: none;
+  padding: 0 6px;
+  line-height: 1;
+  vertical-align: middle;
+}
+.uh-settings .Key-inner,
+.AddAccountOverlay .Key-inner {
+  position: static;
+  display: block;
+  line-height: 12px;
 }

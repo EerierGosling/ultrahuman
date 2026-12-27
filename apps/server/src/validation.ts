@@ -305,3 +305,32 @@ export const paging = z.object({
   q: z.string().max(2048).default(''),
   remote: z.enum(['0', '1']).default('0'),
 });
+
+const mailServer = z.strictObject({
+  host: z
+    .string()
+    .trim()
+    .max(253)
+    .regex(/^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/),
+  port: z.number().int().min(1).max(65535),
+  security: z.enum(['tls', 'starttls', 'none']),
+});
+/** Mail passwords travel over these connections, so plaintext is only accepted on loopback. */
+const encrypted = (server: { host: string; security: string }) =>
+  server.security !== 'none' ||
+  ['127.0.0.1', 'localhost'].includes(server.host);
+const secret = z.string().min(1).max(1024);
+export const mailbox = z.strictObject({
+  email: z.email().max(320),
+  password: secret,
+  name: z.string().trim().max(1024).optional(),
+  username: z.string().trim().max(320).optional(),
+  imap: mailServer.refine(encrypted),
+  smtp: mailServer
+    .extend({
+      username: z.string().trim().max(320).optional(),
+      password: secret.optional(),
+    })
+    .refine(encrypted)
+    .optional(),
+});
